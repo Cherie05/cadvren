@@ -1,0 +1,37 @@
+[package]
+name = "cadvren"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "An offline, bounded-memory CPU video processing engine and desktop app"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Cherie05/cadvren"
+readme = "README.md"
+keywords = ["video", "upscaling", "interpolation", "codec", "cli"]
+categories = ["multimedia::video", "command-line-utilities"]
+exclude = [
+    "/docs/verification/*",
+    "/examples/*",
+    "/THIRD_PARTY_NOTICES.md",
+    "/.github/*",
+]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+[features]
+default = []
+gui = ["dep:eframe"]
+
+[dependencies]
+sha2 = "0.10"
+serde_json = "1"
+libc = "0.2"
+eframe = { version = "0.33.3", optional = true, default-features = false, features = ["glow", "x11", "wayland"] }
+
+[[bin]]
+name = "cadvren-studio"
+path = "src/studio.rs"
+required-features = ["gui"]

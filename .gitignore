@@ -1,0 +1,20 @@
+# Build artifacts
+/target/
+
+# Generated media and benchmark outputs
+*.y4m
+*.cvr
+*.mkv
+*.webm
+*.mp4
+!examples/cadvren-demo.mp4
+benchmark-results.jsonl
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
