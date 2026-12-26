@@ -1,6 +1,6 @@
 # Roadmap and Status
 
-This tracks implementation status and measured verification results for Cadvren `0.1.1` on Linux `x86_64` (AMD Ryzen 5 4600H, 6 cores / 12 threads, AVX2, FFmpeg 8.0.1 with SVT-AV1 v2.3.0).
+This tracks implementation status and measured verification results for Cadvren `0.2.0` on Linux `x86_64` (AMD Ryzen 5 4600H, 6 cores / 12 threads, AVX2, FFmpeg 8.0.1 with SVT-AV1 v2.3.0).
 
 ## Milestones
 
@@ -64,7 +64,8 @@ Short fixtures are **not** universal quality guarantees:
 | Area | Remaining items |
 | --- | --- |
 | Full 4-minute matrix & CVR ratio | Run disk-backed 7,200-frame `cvr`/`near`/`cvr60` and `eco`/`balanced` `4K60`/`av1` runs on a host with ≥25 GiB free disk; explore multi-level 5/3 lifting or DPCM on `LL` if larger near-lossless reductions are desired at `PSNR > 49 dB`. |
-| Cross-platform verification & packaging | Automated CI is not configured in `v0.1.1`; verification is local on Linux `x86_64`. Verify Windows (including EcoQoS compilation, `SetConsoleCtrlHandler`, PowerShell file picker, and `explorer`) and macOS (`ARM64` NEON, `QOS_CLASS_UTILITY`, `osascript` picker, `open`, `--features gui`) on target hardware; audit Windows and macOS transitive dependency licenses; produce signed release installers. |
+| Cross-platform verification & packaging | Automated CI is not configured in `v0.2.0`; verification is local on Linux `x86_64`. Verify Windows (including EcoQoS compilation, `SetConsoleCtrlHandler`, PowerShell file picker, and `explorer`) and macOS (`ARM64` NEON, `QOS_CLASS_UTILITY`, `osascript` picker, `open`, `--features gui`) on target hardware; audit Windows and macOS transitive dependency licenses; produce signed release installers. |
 | Quality & fuzzing | Evaluate on broad real-world video clips; expand CVR fuzzing into a continuous `cargo-fuzz` target alongside the existing deterministic `tests/cvr_fuzz.rs` and `codec.rs` fuzz unit tests. |
-| `v0.2.0` polish | Evaluate interior (not only 4-corner) occlusion checks on `flow.rs`'s uniform-motion fast path against real fast-motion clips; evaluate optional CJK fallback font coverage (`NotoSansCJK` exceeds lean startup budget) and light-mode/theme customization. |
+| Completed in `v0.2.0` | Parallel CVR v2–v4 tile decode with buffered 64-bit `BitsIn` reader (`3.44×` lossless / `4.14×` near-lossless speedup on 1080p grain), interior motion-patch occlusion check on `flow.rs`'s uniform-motion fast path, `Svt[info]:` filtering + `BrokenPipe` stderr draining + behavior-based `svt_lp_param()` probe, and 24 fps MKV negative audio timestamp hygiene (`-itsoffset`). |
+| Future polish | Evaluate optional CJK fallback font coverage (`NotoSansCJK` exceeds lean startup budget) and light-mode/theme customization; validate interior occlusion check on real fast-motion footage. |
 | Legal & launch | Complete independent trademark, domain, `crates.io`, and patent/legal review before a `1.0` release. |

@@ -261,12 +261,14 @@ impl Control {
             || (self.watch_signals && crate::system::is_interrupted())
     }
 }
+#[cfg(test)]
 struct Pacer {
     percent: f64,
     start: Instant,
     active: Duration,
     control: Option<Arc<Control>>,
 }
+#[cfg(test)]
 impl Pacer {
     fn new(percent: f64, control: Option<Arc<Control>>) -> Self {
         Self {
@@ -808,6 +810,12 @@ fn decode_inner(
     let mut frame = vec![0; video.size()?];
     let mut prev = vec![0; frame.len()];
     let mut payload = Vec::new();
+    let mut decoder = codec::Decoder::new(&video);
+    let control = opts
+        .control
+        .clone()
+        .unwrap_or_else(|| Arc::new(Control::new(opts.cpu)));
+    let mut pool = tiles::TilePool::new(opts.preset.thread_cap(opts.threads), control.clone());
     let mut w = video_io::VideoWriter::create_excerpt(
         output,
         recovered_audio.as_ref().map(|a| a.name()).transpose()?,
@@ -827,17 +835,15 @@ fn decode_inner(
     )?;
     let mut written = 0u64;
     let start = Instant::now();
-    let mut pacer = Pacer::new(opts.cpu, opts.control.clone());
     let mut whole_sequence = true;
     loop {
-        if opts.control.as_ref().is_some_and(|c| c.is_cancelled()) {
+        if control.is_cancelled() {
             return Err("job cancelled".into());
         }
         if opts.limit.is_some_and(|n| written >= n) {
             whole_sequence = false;
             break;
         }
-        let work = Instant::now();
         let size = read_u32(&mut r)? as usize;
         if size == 0 {
             break;
@@ -872,13 +878,14 @@ fn decode_inner(
             1 if !v1 => {
                 payload.resize(size, 0);
                 r.read_exact(&mut payload)?;
-                if v4 && features & 8 != 0 {
-                    codec::decompress_split(&payload, &prev, &mut frame, &video)?;
+                let (allow_zero, split) = if v4 && features & 8 != 0 {
+                    (true, true)
                 } else if v4 && features & 4 != 0 {
-                    codec::decompress(&payload, &prev, &mut frame, &video)?;
+                    (true, false)
                 } else {
-                    codec::decompress_legacy(&payload, &prev, &mut frame, &video)?;
-                }
+                    (false, false)
+                };
+                decoder.decode(&payload, &prev, &mut frame, allow_zero, split, &mut pool)?;
             }
             _ => return Err("invalid container frame encoding".into()),
         }
@@ -891,7 +898,6 @@ fn decode_inner(
         }
         std::mem::swap(&mut prev, &mut frame);
         n += 1;
-        pacer.tick(work.elapsed())?;
         progress(Progress {
             frames: written,
             elapsed: start.elapsed(),

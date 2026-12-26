@@ -1,6 +1,6 @@
 # Disclaimer
 
-This document states the technical, operational, and legal boundaries of Cadvren `v0.1.1`.
+This document states the technical, operational, and legal boundaries of Cadvren `v0.2.0`.
 
 ## 1. As-Is Warranty Disclaimer
 
@@ -8,7 +8,7 @@ Cadvren is provided "AS IS", without warranty of any kind, express or implied, i
 
 ## 2. Release Maturity and Platform Scope
 
-Cadvren `v0.1.1` is an early alpha release. Automated CI is not configured; release verification was performed locally on Linux `x86_64` (AVX2, Rust `1.99.1`, FFmpeg `8.0.1` with SVT-AV1 `v2.3.0`).
+Cadvren `v0.2.0` is an early alpha release. Automated CI is not configured; release verification was performed locally on Linux `x86_64` (AVX2, Rust `1.99.1`, FFmpeg `8.0.1` with SVT-AV1 `v2.3.0`).
 
 Code paths for Windows (`SetThreadInformation` EcoQoS, `SetConsoleCtrlHandler`, drive-letter path handling) and macOS (`aarch64` NEON, `QOS_CLASS_UTILITY`) are present in the source tree, but they have not been compiled or runtime-verified on Windows or macOS hardware, and Windows/macOS transitive dependency licenses have not yet been audited into [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

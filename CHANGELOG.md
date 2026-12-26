@@ -4,6 +4,20 @@ All notable changes to Cadvren are documented in this file. The format follows [
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-26
+
+### Added
+- Reusable parallel CVR v2–v4 tile decoder (`codec::Decoder`) indexing 5-byte tile spans sequentially with zero wire-format change and decoding `64x64` tiles across `TilePool` with stack tile buffers (zero per-frame heap allocation after warm-up).
+- 64-bit buffered `BitsIn` Rice reader in `src/codec.rs` using `leading_zeros()` for unary runs while preserving exact bounds, extra-byte, and trailing-padding checks.
+- Uniform-tile interior occlusion check in `src/flow.rs`: checks every interior motion-patch sub-block center alongside the 4 tile corners before taking the uniform bidirectional warp fast path.
+- Behavior-based `svt_lp_param()` probe in `src/video_io.rs`: tests whether `libsvtav1` honors `level_of_parallelism=1` (`Level of Parallelism: 1`) instead of trusting exit code `0` (SVT-AV1 `v2.3.0` silently ignores `level_of_parallelism=1` and logs `Level of Parallelism: 5`, so `v0.2.0` selects `lp` on `v2.3.0` and switches automatically on newer builds).
+- Unit and integration tests: `flow::tests::uniform_tile_detects_interior_occlusion`, `video_io::tests::stderr_tail_filters_svt_info_and_keeps_errors`, `video_io::tests::stderr_tail_caps_at_4096_bytes_including_long_single_line`, and `tests/cli.rs::mkv_24fps_aac_has_zero_monotonic_dts_warnings_when_ffmpeg_is_available`.
+
+### Fixed & Optimized
+- Parallel `1080p` grainy `lossless.cvr` decode (150 frames, 4 threads) improved from `8.468s` (`17.71 fps`) to `2.460s` (`60.99 fps`, `3.44x`), and `near.cvr` from `8.904s` (`16.85 fps`) to `2.150s` (`69.75 fps`, `4.14x`), with bit-exact SHA-256 parity against `v0.1.1` across `--threads 1`, `--threads 4`, and `--start-frame` seeking. Removed duplicate `Pacer` sleep in `decode_inner` so `TilePool`'s `Governor` is the sole decoder pacer.
+- Filtered `Svt[info]:` banner lines out of `StderrTail` before applying the 4 KiB cap, and drained `Child::wait()` / `StderrTail` on `BrokenPipe` in `VideoWriter::frame` and `finish` so early FFmpeg muxer failures (e.g., `pcm_s16le` into `.webm`) report FFmpeg's real error instead of bare `Broken pipe (os error 32)`.
+- Eliminated 24 fps Matroska `non monotonically increasing dts` warnings caused by negative AAC priming timestamps (`-0.021333s` at 48 kHz) by probing the first audio packet timestamp via `ffprobe` and applying `-itsoffset` when writing `.mkv` with copied audio at `seek == 0.0` (verified `16 -> 0` DTS warnings on 24 fps 48 kHz AAC `.mkv` with `start_time=0.000s`).
+
 ## [0.1.1] - 2026-12-26
 
 ### Added

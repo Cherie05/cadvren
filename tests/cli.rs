@@ -906,3 +906,76 @@ fn decode_reports_lossless_vs_near_lossless_mode() {
         String::from_utf8_lossy(&dec_n.stderr)
     );
 }
+
+#[test]
+fn mkv_24fps_aac_has_zero_monotonic_dts_warnings_when_ffmpeg_is_available() {
+    let ffmpeg = matches!(
+        Command::new("ffmpeg")
+            .args(["-hide_banner", "-encoders"])
+            .output(),
+        Ok(out) if out.status.success() && String::from_utf8_lossy(&out.stdout).contains("libaom-av1")
+    );
+    if !ffmpeg || Command::new("ffprobe").arg("-version").output().is_err() {
+        return;
+    }
+    let f = Fixture::new();
+    let input = f.path("clip24.mp4");
+    let output = f.path("out24.mkv");
+    let generated = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=64x64:rate=24:duration=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=2",
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "aac",
+            "-ac",
+            "2",
+            "-shortest",
+            &input,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let r = f.run(&[
+        "upscale",
+        &input,
+        &output,
+        "--preset",
+        "turbo",
+        "--threads",
+        "2",
+    ]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let check = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-v",
+            "warning",
+            "-i",
+            &output,
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    let warns = String::from_utf8_lossy(&check.stderr);
+    assert!(
+        !warns.contains("non monotonically increasing dts"),
+        "unexpected DTS warnings on 24fps MKV: {warns}"
+    );
+}

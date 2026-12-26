@@ -2,7 +2,7 @@
 
 Cadvren is an offline, CPU-based video processing engine (`cadvren` CLI and Rust library), lossless archive format (`.cvr`), and optional native desktop app (`cadvren-studio`). It performs 2x upscaling, 2x frame interpolation, AV1 video export, and lossless decoded-frame archival without GPU requirements, AI model weights, or network calls. Dual-licensed under `MIT OR Apache-2.0`.
 
-Automated CI is not configured for `v0.1.1`. This release is verified locally on Linux `x86_64` (AVX2); Windows and macOS builds remain unverified on target hardware. See [DISCLAIMER.md](DISCLAIMER.md) before production use.
+Automated CI is not configured for `v0.2.0`. This release is verified locally on Linux `x86_64` (AVX2); Windows and macOS builds remain unverified on target hardware. See [DISCLAIMER.md](DISCLAIMER.md) before production use.
 
 ## Capabilities and Pipeline Architecture
 
@@ -11,10 +11,10 @@ Automated CI is not configured for `v0.1.1`. This release is verified locally on
 - **Ingest:** Reads `.y4m` directly without external tools, and standard containers (`.mp4`, `.mkv`, `.webm`) via a user-installed `ffmpeg` subprocess decoded to 8-bit planar YUV420. Relative paths starting with `-` or containing a protocol colon before the first separator are prefixed with `./`.
 - **Static-tile gate:** Tracks unchanged 64x64 source tiles (including a complete 2-pixel halo) and reuses prior upscaled outputs directly while exporting a static-tile mask to downstream CVR encoding.
 - **Structure-tensor lifting upscaler (2x):** Center-aligned 2x Catmull-Rom interpolation blended with integer Sobel/structure-tensor edge-tangent interpolation, bounded by a 3x3 local min/max anti-ringing clamp and an exact integer 2x2 cell-mean projection back to each source sample. Accelerated with AVX2/NEON kernels and scalar fallbacks.
-- **Pyramidal optical-flow interpolation (2x):** Estimates motion at source resolution using a four-level integer Gaussian pyramid and inverse-compositional 8x8 patch refinement with forward/backward occlusion checking. Motion vectors are scaled directly into upscaled keyframes for midpoint warping. A normalized mean luma difference at or above `--cut-threshold` (default `0.15`) holds the preceding frame across a hard cut. Outputs exactly `2N` frames to preserve nominal constant-rate duration.
-- **CVR v4 archive codec:** Reversible 5/3 lifting, temporal prediction against the previous reconstructed frame, split `LL`/detail Golomb-Rice coding (feature bit 3, `k_det = 255` zero-detail shorthand, `k = 255` all-zero tile shorthand via feature bit 2), raw fallback, slice-by-8 CRC32 validation, 30-frame keyframe seek index, parallel tile encoding, and optional encoded-audio Matroska passthrough (feature bit 1). Readers remain compatible with CVR v1-v3 and earlier v4 files. `--near-lossless` (feature bit 0) leaves `LL` and static source tiles untouched and applies dead-zone rounding (`delta in {8, 4, 2}`) to `LH`/`HL`/`HH` detail subbands only when reconstructed samples stay in `0..=255`, tile `MSE <= 0.8` (`PSNR >= 49.10 dB`), and byte length is strictly smaller than lossless.
+- **Pyramidal optical-flow interpolation (2x):** Estimates motion at source resolution using a four-level integer Gaussian pyramid and inverse-compositional 8x8 patch refinement with forward/backward occlusion checking (including interior motion-patch checks on the uniform-motion tile fast path). Motion vectors are scaled directly into upscaled keyframes for midpoint warping. A normalized mean luma difference at or above `--cut-threshold` (default `0.15`) holds the preceding frame across a hard cut. Outputs exactly `2N` frames to preserve nominal constant-rate duration.
+- **CVR v4 archive codec:** Reversible 5/3 lifting, temporal prediction against the previous reconstructed frame, split `LL`/detail Golomb-Rice coding (feature bit 3, `k_det = 255` zero-detail shorthand, `k = 255` all-zero tile shorthand via feature bit 2), raw fallback, slice-by-8 CRC32 validation, 30-frame keyframe seek index, parallel tile encoding and decoding (`codec::Decoder` with buffered 64-bit `BitsIn` reader), and optional encoded-audio Matroska passthrough (feature bit 1). Readers remain compatible with CVR v1-v3 and earlier v4 files. `--near-lossless` (feature bit 0) leaves `LL` and static source tiles untouched and applies dead-zone rounding (`delta in {8, 4, 2}`) to `LH`/`HL`/`HH` detail subbands only when reconstructed samples stay in `0..=255`, tile `MSE <= 0.8` (`PSNR >= 49.10 dB`), and byte length is strictly smaller than lossless.
 - **Cooperative resource control:** Persistent bounded tile worker pool with zero-allocation processing hot loop, PI duty-cycle pacing (~2 ms batches with jitter backoff), lowered OS priority (`nice`/`SCHED_BATCH`/`ionice` on Linux, utility QoS on macOS, EcoQoS on Windows), and `eco` (25%), `balanced` (50%), and `turbo` (100%) presets. Memory is bounded by frame dimensions (256 MiB cap per frame), not clip duration.
-- **AV1 export:** Probes external `ffmpeg` for `libsvtav1` first (CRF 35, `lookahead=8:hierarchical-levels=2:fast-decode=1`; preset 10 at >=4K with `lp=2` for `eco` and `lp=4` for `balanced`/`turbo`, or presets 12/10/8 below 4K), with a reported `libaom-av1` fallback. Compatible audio streams are copied from the input when available.
+- **AV1 export:** Probes external `ffmpeg` for `libsvtav1` first (CRF 35, `lookahead=8:hierarchical-levels=2:fast-decode=1`; preset 10 at >=4K with thread cap `2` for `eco` and `4` for `balanced`/`turbo`, or presets 12/10/8 below 4K, using `level_of_parallelism` when `libsvtav1` honors it or `lp` fallback on SVT-AV1 `v2.3.0`), with a reported `libaom-av1` fallback. Compatible audio streams are copied from the input when available; `.mkv` output offsets negative audio priming timestamps (`-itsoffset`) when `seek == 0.0` so video starts at `0.000s` without 24 fps DTS collisions. `StderrTail` filters `Svt[info]:` banners and drains FFmpeg stderr on `BrokenPipe`.
 
 See [docs/FORMAT.md](docs/FORMAT.md) for the complete container specification.
 
@@ -138,19 +138,20 @@ Launch `target/release/cadvren-studio`. Drag video files onto the window, click 
 
 ## Verification and Test Reports
 
-Release `v0.1.1` is verified locally on Linux `x86_64` (Ubuntu `26.04.1 LTS`, `Linux 7.0.0-48-generic`, Ryzen 5 4600H, `14.54 GiB` RAM, `rustc 1.99.1`, FFmpeg `8.0.1`). Windows and macOS targets remain `UNVERIFIED`.
+Release `v0.2.0` is verified locally on Linux `x86_64` (Ubuntu `26.04.1 LTS`, `Linux 7.0.0-48-generic`, Ryzen 5 4600H, `14.54 GiB` RAM, `rustc 1.99.1`, FFmpeg `8.0.1`). Windows and macOS targets remain `UNVERIFIED`.
 
-- [docs/verification/v0.1.1-studio-verification.md](docs/verification/v0.1.1-studio-verification.md) — `v0.1.1` Studio, native-crop preview, and fallback font verification report
-- [docs/verification/v0.1.1-unit-integration-report.txt](docs/verification/v0.1.1-unit-integration-report.txt) — Sanitized verbatim `fmt`, `clippy`, and `v0.1.1` release test log
-- [docs/verification/v0.1.1-build-manifest.json](docs/verification/v0.1.1-build-manifest.json) — `v0.1.1` binary sizes, SHA-256 hashes, license audit summary, and unverified-target list
+- [docs/verification/v0.2.0-verification.md](docs/verification/v0.2.0-verification.md) — `v0.2.0` before-vs-after parallel decode, occlusion, `StderrTail`, 24 fps MKV, `compute60`, and Studio smoke verification
+- [docs/verification/v0.2.0-unit-integration-report.txt](docs/verification/v0.2.0-unit-integration-report.txt) — Sanitized verbatim `fmt`, `clippy`, and `v0.2.0` release test log
+- [docs/verification/v0.2.0-build-manifest.json](docs/verification/v0.2.0-build-manifest.json) — `v0.2.0` binary sizes, SHA-256 hashes, license audit summary, and unverified-target list
+- [docs/verification/v0.1.1-studio-verification.md](docs/verification/v0.1.1-studio-verification.md) — Historical `v0.1.1` Studio, native-crop preview, and fallback font verification (preserved unmodified)
 - [docs/verification/v0.1.0-test-report.md](docs/verification/v0.1.0-test-report.md) / [docs/verification/v0.1.0-e2e-verification.json](docs/verification/v0.1.0-e2e-verification.json) — Historical `v0.1.0` CLI end-to-end verification (preserved unmodified)
 - [docs/verification/M5-full-compute30.jsonl](docs/verification/M5-full-compute30.jsonl) / [docs/verification/M5-full-turbo-v2.jsonl](docs/verification/M5-full-turbo-v2.jsonl) — Historical 7,200-frame `mixed-v2` logs (earlier pre-fix binary hashes)
 
 ## Project Layout and Documentation
 
 - [docs/FORMAT.md](docs/FORMAT.md) — CVR v1-v4 container specification
-- [docs/ROADMAP.md](docs/ROADMAP.md) — Milestone status, full benchmarks, and open `v0.2.0`/`1.0` work
-- [CHANGELOG.md](CHANGELOG.md) — Release history for `0.1.0`
+- [docs/ROADMAP.md](docs/ROADMAP.md) — Milestone status, full benchmarks, and open roadmap items
+- [CHANGELOG.md](CHANGELOG.md) — Release history for `0.1.0`–`0.2.0`
 - [DISCLAIMER.md](DISCLAIMER.md) — Technical, platform, resource, format, and legal boundaries
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Local development checks and contribution guidelines
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — Community expectations
@@ -167,7 +168,7 @@ Release `v0.1.1` is verified locally on Linux `x86_64` (Ubuntu `26.04.1 LTS`, `L
 
 ## Disclaimers and Limitations
 
-Cadvren `v0.1.0` is an alpha release provided as-is without warranty. Duty-cycle pacing is cooperative and does not cap external FFmpeg memory or CPU. `.cvr` preserves decoded 8-bit YUV420 samples, not the original compressed video bitstream. Windows and macOS paths are unverified on target hardware, and trademark/patent review has not been performed by counsel. Read [DISCLAIMER.md](DISCLAIMER.md) for full details.
+Cadvren `v0.2.0` is an early release provided as-is without warranty. Duty-cycle pacing is cooperative and does not cap external FFmpeg memory or CPU. `.cvr` preserves decoded 8-bit YUV420 samples, not the original compressed video bitstream. Windows and macOS paths are unverified on target hardware, and trademark/patent review has not been performed by counsel. Read [DISCLAIMER.md](DISCLAIMER.md) for full details.
 
 ## References and Prior Art
 

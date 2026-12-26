@@ -9,39 +9,138 @@ use std::thread::JoinHandle;
 
 const MAX_STDERR_TAIL: usize = 4096;
 
-struct StderrTail(JoinHandle<Vec<u8>>);
-impl StderrTail {
-    fn spawn(stderr: Option<ChildStderr>) -> Option<Self> {
-        let mut stderr = stderr?;
-        Some(Self(std::thread::spawn(move || {
-            let mut tail = Vec::with_capacity(MAX_STDERR_TAIL);
-            let mut buf = [0u8; 1024];
-            loop {
-                match stderr.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        let chunk = &buf[..n];
-                        if chunk.len() >= MAX_STDERR_TAIL {
-                            tail.clear();
-                            tail.extend_from_slice(&chunk[chunk.len() - MAX_STDERR_TAIL..]);
-                        } else {
-                            let overflow =
-                                (tail.len() + chunk.len()).saturating_sub(MAX_STDERR_TAIL);
-                            if overflow > 0 {
-                                tail.drain(..overflow);
-                            }
-                            tail.extend_from_slice(chunk);
+fn push_tail(tail: &mut Vec<u8>, bytes: &[u8]) {
+    if bytes.is_empty() {
+        return;
+    }
+    if bytes.len() >= MAX_STDERR_TAIL {
+        tail.clear();
+        tail.extend_from_slice(&bytes[bytes.len() - MAX_STDERR_TAIL..]);
+        return;
+    }
+    let overflow = (tail.len() + bytes.len()).saturating_sub(MAX_STDERR_TAIL);
+    if overflow > 0 {
+        tail.drain(..overflow);
+    }
+    tail.extend_from_slice(bytes);
+}
+fn is_svt_info_line(line: &[u8]) -> bool {
+    let trimmed = line
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .map_or(&[][..], |idx| &line[idx..]);
+    trimmed.starts_with(b"Svt[info]:")
+}
+fn filter_stderr_into(mut reader: impl Read) -> Vec<u8> {
+    let mut tail = Vec::with_capacity(MAX_STDERR_TAIL);
+    let mut line = Vec::new();
+    let mut buf = [0u8; 1024];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                for &b in &buf[..n] {
+                    line.push(b);
+                    if b == b'\n' || line.len() >= MAX_STDERR_TAIL {
+                        if !is_svt_info_line(&line) {
+                            push_tail(&mut tail, &line);
                         }
+                        line.clear();
                     }
                 }
             }
-            tail
-        })))
+        }
+    }
+    if !line.is_empty() && !is_svt_info_line(&line) {
+        push_tail(&mut tail, &line);
+    }
+    tail
+}
+
+struct StderrTail(JoinHandle<Vec<u8>>);
+impl StderrTail {
+    fn spawn(stderr: Option<ChildStderr>) -> Option<Self> {
+        let stderr = stderr?;
+        Some(Self(std::thread::spawn(move || filter_stderr_into(stderr))))
     }
     fn finish(self) -> String {
         let bytes = self.0.join().unwrap_or_default();
         String::from_utf8_lossy(&bytes).trim().to_string()
     }
+}
+
+fn svt_lp_param() -> &'static str {
+    static PARAM: OnceLock<&'static str> = OnceLock::new();
+    PARAM.get_or_init(|| {
+        // Probe actual SVT-AV1 behavior instead of exit code alone: SVT-AV1 v2.3.0 accepts
+        // level_of_parallelism=1 with exit 0 while ignoring it and logging Level of Parallelism: 5.
+        let mut command = Command::new("ffmpeg");
+        crate::system::background_command(&mut command);
+        let ok = command
+            .args([
+                "-hide_banner",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=size=64x64:rate=1:duration=1",
+                "-frames:v",
+                "1",
+                "-c:v",
+                "libsvtav1",
+                "-preset",
+                "10",
+                "-svtav1-params",
+                "level_of_parallelism=1",
+                "-f",
+                "null",
+                "-",
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .ok()
+            .is_some_and(|out| {
+                out.status.success()
+                    && String::from_utf8_lossy(&out.stderr).contains("Level of Parallelism: 1\n")
+            });
+        if ok {
+            "level_of_parallelism"
+        } else {
+            "lp"
+        }
+    })
+}
+
+fn negative_audio_offset(audio: &str) -> Option<f64> {
+    let mut command = Command::new("ffprobe");
+    crate::system::background_command(&mut command);
+    let out = command
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-read_intervals",
+            "%+#1",
+            "-show_entries",
+            "packet=pts_time,dts_time",
+            "-of",
+            "csv=p=0",
+            &crate::ffmpeg_path(audio),
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let first = text.lines().next()?;
+    let min_ts = first
+        .split(',')
+        .filter_map(|part| part.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .fold(f64::INFINITY, f64::min);
+    (min_ts.is_finite() && min_ts < 0.0 && min_ts > -10.0).then_some(-min_ts)
 }
 
 pub fn encoder() -> &'static str {
@@ -252,6 +351,12 @@ impl VideoWriter {
             if let Some(audio) = audio_source.filter(|p| !is_y4m(p)) {
                 if seek > 0.0 {
                     command.args(["-ss", &format!("{seek:.9}")]);
+                } else if ext == "mkv" {
+                    // Matroska rounds timestamps to 1 ms; shifting negative audio priming delay
+                    // forward keeps video starting at 0.000 s and avoids 24 fps DTS collisions.
+                    if let Some(offset) = negative_audio_offset(audio) {
+                        command.args(["-itsoffset", &format!("{offset:.6}")]);
+                    }
                 }
                 if let Some(duration) = duration {
                     command.args(["-t", &format!("{duration:.9}")]);
@@ -301,11 +406,14 @@ impl VideoWriter {
                         Preset::Turbo => "8",
                     }
                 };
+                let lp_param = svt_lp_param();
                 command.args([
                     "-preset",
                     speed,
                     "-svtav1-params",
-                    &format!("lp={threads}:pin=0:lookahead=8:hierarchical-levels=2:fast-decode=1"),
+                    &format!(
+                        "{lp_param}={threads}:pin=0:lookahead=8:hierarchical-levels=2:fast-decode=1"
+                    ),
                 ]);
             } else {
                 command.args(["-cpu-used", "6"]);
@@ -328,16 +436,72 @@ impl VideoWriter {
         })
     }
     pub fn frame(&mut self, frame: &[u8]) -> Result<()> {
-        let w = self.writer.as_mut().ok_or("output already closed")?;
-        w.write_all(b"FRAME\n")?;
-        w.write_all(frame)?;
+        let write_res = {
+            let w = self.writer.as_mut().ok_or("output already closed")?;
+            w.write_all(b"FRAME\n").and_then(|()| w.write_all(frame))
+        };
+        if let Err(err) = write_res {
+            self.writer.take();
+            if err.kind() == std::io::ErrorKind::BrokenPipe {
+                self.child.wait()?;
+            }
+            return Err(err.into());
+        }
         Ok(())
     }
     pub fn finish(mut self) -> Result<()> {
         if let Some(mut w) = self.writer.take() {
-            w.flush()?;
+            if let Err(err) = w.flush() {
+                drop(w);
+                if err.kind() == std::io::ErrorKind::BrokenPipe {
+                    self.child.wait()?;
+                }
+                return Err(err.into());
+            }
             drop(w);
         }
         self.child.wait()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn stderr_tail_filters_svt_info_and_keeps_errors() {
+        let raw = concat!(
+            "Svt[info]: -------------------------------------------\n",
+            "Svt[info]: SVT [version]: SVT-AV1 Encoder Lib v2.3.0\n",
+            "  Svt[info]: indented banner\n",
+            "Svt[warn]: logical_processors will be deprecated\n",
+            "[webm @ 0x1] Only VP8/VP9/AV1 video and Vorbis/Opus audio are supported\n",
+            "Svt[info]: Level of Parallelism: 4\n",
+            "Could not write header for output file\n",
+        );
+        let filtered = String::from_utf8(filter_stderr_into(Cursor::new(raw))).unwrap();
+        assert!(!filtered.contains("Svt[info]:"));
+        assert!(filtered.contains("Svt[warn]: logical_processors"));
+        assert!(filtered.contains("Only VP8/VP9/AV1"));
+        assert!(filtered.contains("Could not write header"));
+    }
+
+    #[test]
+    fn stderr_tail_caps_at_4096_bytes_including_long_single_line() {
+        let mut raw = vec![b'a'; 6000];
+        raw.extend_from_slice(b"TAIL_MARKER");
+        let filtered = filter_stderr_into(Cursor::new(raw));
+        assert_eq!(filtered.len(), MAX_STDERR_TAIL);
+        assert!(filtered.ends_with(b"TAIL_MARKER"));
+
+        let mut many = String::new();
+        for i in 0..300 {
+            many.push_str(&format!("line {i:03} error detail\n"));
+        }
+        many.push_str("FINAL_LINE\n");
+        let capped = filter_stderr_into(Cursor::new(many));
+        assert!(capped.len() <= MAX_STDERR_TAIL);
+        assert!(String::from_utf8(capped).unwrap().contains("FINAL_LINE"));
     }
 }

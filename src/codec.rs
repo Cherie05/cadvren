@@ -3,7 +3,10 @@ use crate::{
     tiles::{Output, TilePool},
     Result, Video,
 };
-use std::sync::{atomic::AtomicU8, atomic::Ordering, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, AtomicU8, Ordering},
+    Mutex,
+};
 
 const TILE: usize = 64;
 
@@ -136,16 +139,107 @@ impl<'a> BitsOut<'a> {
 }
 struct BitsIn<'a> {
     bytes: &'a [u8],
+    byte_pos: usize,
+    buf: u64,
+    avail: u32,
     pos: usize,
 }
-impl BitsIn<'_> {
-    fn bit(&mut self) -> Result<u8> {
-        if self.pos >= self.bytes.len() * 8 {
-            return Err("truncated Rice data".into());
+impl<'a> BitsIn<'a> {
+    #[inline]
+    fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            bytes,
+            byte_pos: 0,
+            buf: 0,
+            avail: 0,
+            pos: 0,
         }
-        let bit = (self.bytes[self.pos / 8] >> (7 - self.pos % 8)) & 1;
-        self.pos += 1;
-        Ok(bit)
+    }
+    #[inline]
+    fn refill(&mut self) {
+        if self.avail == 0 && self.byte_pos + 8 <= self.bytes.len() {
+            let mut chunk = [0u8; 8];
+            chunk.copy_from_slice(&self.bytes[self.byte_pos..self.byte_pos + 8]);
+            self.buf = u64::from_be_bytes(chunk);
+            self.byte_pos += 8;
+            self.avail = 64;
+            return;
+        }
+        while self.avail <= 56 && self.byte_pos < self.bytes.len() {
+            self.buf |= (self.bytes[self.byte_pos] as u64) << (56 - self.avail);
+            self.byte_pos += 1;
+            self.avail += 8;
+        }
+    }
+    #[inline]
+    fn read_rice(&mut self, k: u8) -> std::result::Result<i32, &'static str> {
+        let mut q = 0u32;
+        loop {
+            if self.avail < 32 {
+                self.refill();
+            }
+            if self.avail == 0 {
+                return Err("truncated Rice data");
+            }
+            let lz = self.buf.leading_zeros();
+            if lz < self.avail {
+                q = q.checked_add(lz).ok_or("Rice code exceeds bound")?;
+                if q > 16384 {
+                    return Err("Rice code exceeds bound");
+                }
+                let consume = lz + 1;
+                if consume == 64 {
+                    self.buf = 0;
+                } else {
+                    self.buf <<= consume;
+                }
+                self.avail -= consume;
+                self.pos += consume as usize;
+                break;
+            }
+            q = q.checked_add(self.avail).ok_or("Rice code exceeds bound")?;
+            if q > 16384 {
+                return Err("Rice code exceeds bound");
+            }
+            self.pos += self.avail as usize;
+            self.buf = 0;
+            self.avail = 0;
+        }
+        let mut u = q << k;
+        if k > 0 {
+            let k_bits = k as u32;
+            if self.avail < k_bits {
+                self.refill();
+            }
+            if self.avail < k_bits {
+                return Err("truncated Rice data");
+            }
+            u |= (self.buf >> (64 - k_bits)) as u32;
+            self.buf <<= k_bits;
+            self.avail -= k_bits;
+            self.pos += k_bits as usize;
+        }
+        if u > 16384 {
+            return Err("wavelet coefficient exceeds bound");
+        }
+        Ok(((u >> 1) as i32) ^ -((u & 1) as i32))
+    }
+    #[inline]
+    fn finish(&mut self) -> std::result::Result<(), &'static str> {
+        // Padding must be zero, and the record must contain no unused bytes.
+        if self.bytes.len() != self.pos.div_ceil(8) {
+            return Err("extra Rice data");
+        }
+        let rem = self.bytes.len() * 8 - self.pos;
+        if rem > 0 {
+            if (self.avail as usize) < rem {
+                self.refill();
+            }
+            if self.buf >> (64 - rem) != 0 {
+                return Err("invalid Rice padding");
+            }
+        }
+        Ok(())
     }
 }
 fn encode_tile(tile: &[i32], encoded: &mut Vec<u8>) -> u8 {
@@ -234,110 +328,73 @@ fn encode_tile_split(tile: &[i32], tw: usize, th: usize, encoded: &mut Vec<u8>) 
     out.finish();
     k_ll
 }
-fn decode_tile_split(data: &[u8], k_ll: u8, tw: usize, th: usize, tile: &mut [i32]) -> Result<()> {
+fn decode_tile_split_fast(
+    data: &[u8],
+    k_ll: u8,
+    tw: usize,
+    th: usize,
+    tile: &mut [i32],
+) -> std::result::Result<(), &'static str> {
     if k_ll == 255 && data.is_empty() {
         tile.fill(0);
         return Ok(());
     }
     if k_ll > 12 {
-        return Err("invalid Rice parameter".into());
+        return Err("invalid Rice parameter");
     }
     let &k_det = data.first().ok_or("truncated split tile header")?;
     if k_det > 12 && k_det != 255 {
-        return Err("invalid detail Rice parameter".into());
+        return Err("invalid detail Rice parameter");
     }
-    let mut input = BitsIn {
-        bytes: &data[1..],
-        pos: 0,
-    };
-    let read_val = |input: &mut BitsIn<'_>, k: u8| -> Result<i32> {
-        let mut q = 0u32;
-        while input.bit()? == 0 {
-            q += 1;
-            if q > 16384 {
-                return Err("Rice code exceeds bound".into());
-            }
-        }
-        let mut u = q << k;
-        for bit in (0..k).rev() {
-            u |= (input.bit()? as u32) << bit;
-        }
-        if u > 16384 {
-            return Err("wavelet coefficient exceeds bound".into());
-        }
-        Ok(((u >> 1) as i32) ^ -((u & 1) as i32))
-    };
+    let mut input = BitsIn::new(&data[1..]);
     let lw = tw.div_ceil(2);
     let lh = th.div_ceil(2);
     for yy in 0..lh {
         for xx in 0..lw {
-            tile[yy * tw + xx] = read_val(&mut input, k_ll)?;
+            tile[yy * tw + xx] = input.read_rice(k_ll)?;
         }
     }
     if k_det == 255 {
         for yy in 0..th {
             let start_x = if yy < lh { lw } else { 0 };
-            for xx in start_x..tw {
-                tile[yy * tw + xx] = 0;
-            }
+            tile[yy * tw + start_x..(yy + 1) * tw].fill(0);
         }
     } else {
         for yy in 0..th {
             let start_x = if yy < lh { lw } else { 0 };
             for xx in start_x..tw {
-                tile[yy * tw + xx] = read_val(&mut input, k_det)?;
+                tile[yy * tw + xx] = input.read_rice(k_det)?;
             }
         }
     }
-    if input.bytes.len() != input.pos.div_ceil(8) {
-        return Err("extra Rice data".into());
-    }
-    while input.pos < input.bytes.len() * 8 {
-        if input.bit()? != 0 {
-            return Err("invalid Rice padding".into());
-        }
-    }
-    Ok(())
+    input.finish()
 }
-fn decode_tile(data: &[u8], k: u8, tile: &mut [i32], allow_zero: bool) -> Result<()> {
+#[cfg(test)]
+fn decode_tile_split(data: &[u8], k_ll: u8, tw: usize, th: usize, tile: &mut [i32]) -> Result<()> {
+    decode_tile_split_fast(data, k_ll, tw, th, tile).map_err(Into::into)
+}
+fn decode_tile_fast(
+    data: &[u8],
+    k: u8,
+    tile: &mut [i32],
+    allow_zero: bool,
+) -> std::result::Result<(), &'static str> {
     if k == 255 && allow_zero && data.is_empty() {
         tile.fill(0);
         return Ok(());
     }
     if k > 12 {
-        return Err("invalid Rice parameter".into());
+        return Err("invalid Rice parameter");
     }
-    let mut input = BitsIn {
-        bytes: data,
-        pos: 0,
-    };
+    let mut input = BitsIn::new(data);
     for value in tile.iter_mut() {
-        let mut q = 0u32;
-        while input.bit()? == 0 {
-            q += 1;
-            if q > 16384 {
-                return Err("Rice code exceeds bound".into());
-            }
-        }
-        let mut u = q << k;
-        for bit in (0..k).rev() {
-            u |= (input.bit()? as u32) << bit;
-        }
-        if u > 16384 {
-            return Err("wavelet coefficient exceeds bound".into());
-        }
-        *value = ((u >> 1) as i32) ^ -((u & 1) as i32);
+        *value = input.read_rice(k)?;
     }
-    // Padding must be zero, and the record must contain no unused bytes.
-    if input.bytes.len() != input.pos.div_ceil(8) {
-        return Err("extra Rice data".into());
-    }
-    while input.pos < input.bytes.len() * 8 {
-        if input.bit()? != 0 {
-            return Err("invalid Rice padding".into());
-        }
-    }
-    Ok(())
+    input.finish()
+}
+#[cfg(test)]
+fn decode_tile(data: &[u8], k: u8, tile: &mut [i32], allow_zero: bool) -> Result<()> {
+    decode_tile_fast(data, k, tile, allow_zero).map_err(Into::into)
 }
 fn planes(v: &Video) -> [(usize, usize, usize); 3] {
     let y = v.width * v.height;
@@ -388,15 +445,11 @@ pub fn compress(frame: &[u8], prev: &[u8], video: &Video) -> Option<Vec<u8>> {
     }
     Some(out)
 }
+#[cfg(test)]
 pub fn decompress(data: &[u8], prev: &[u8], frame: &mut [u8], video: &Video) -> Result<()> {
     decompress_mode(data, prev, frame, video, true, false)
 }
-pub fn decompress_split(data: &[u8], prev: &[u8], frame: &mut [u8], video: &Video) -> Result<()> {
-    decompress_mode(data, prev, frame, video, true, true)
-}
-pub fn decompress_legacy(data: &[u8], prev: &[u8], frame: &mut [u8], video: &Video) -> Result<()> {
-    decompress_mode(data, prev, frame, video, false, false)
-}
+#[cfg(test)]
 fn decompress_mode(
     data: &[u8],
     prev: &[u8],
@@ -406,7 +459,7 @@ fn decompress_mode(
     split: bool,
 ) -> Result<()> {
     let mut pos = 0usize;
-    let mut tile = vec![0i32; TILE * TILE];
+    let mut tile = [0i32; TILE * TILE];
     for (offset, width, height) in planes(video) {
         for y in (0..height).step_by(TILE) {
             for x in (0..width).step_by(TILE) {
@@ -428,9 +481,9 @@ fn decompress_mode(
                 }
                 let values = &mut tile[..tw * th];
                 if split {
-                    decode_tile_split(bits, k, tw, th, values)?;
+                    decode_tile_split_fast(bits, k, tw, th, values)?;
                 } else {
-                    decode_tile(bits, k, values, allow_zero)?;
+                    decode_tile_fast(bits, k, values, allow_zero)?;
                 }
                 transform(values, tw, th, true);
                 for yy in 0..th {
@@ -450,6 +503,165 @@ fn decompress_mode(
         return Err("extra data after tiles".into());
     }
     Ok(())
+}
+
+/// Reusable parallel CVR v2-v4 tile decoder (zero per-frame heap churn after warm-up).
+#[derive(Clone, Copy)]
+struct TileSpan {
+    start: usize,
+    end: usize,
+    k: u8,
+}
+pub struct Decoder {
+    metas: Vec<TileMeta>,
+    spans: Vec<TileSpan>,
+    failed: AtomicBool,
+    error: Mutex<Option<&'static str>>,
+}
+impl Decoder {
+    pub fn new(video: &Video) -> Self {
+        let mut metas = Vec::new();
+        for (plane, (offset, width, height)) in planes(video).into_iter().enumerate() {
+            for y in (0..height).step_by(TILE) {
+                for x in (0..width).step_by(TILE) {
+                    metas.push(TileMeta {
+                        plane,
+                        offset,
+                        width,
+                        x,
+                        y,
+                        tw: TILE.min(width - x),
+                        th: TILE.min(height - y),
+                    });
+                }
+            }
+        }
+        let count = metas.len();
+        Self {
+            metas,
+            spans: Vec::with_capacity(count),
+            failed: AtomicBool::new(false),
+            error: Mutex::new(None),
+        }
+    }
+    pub fn decode(
+        &mut self,
+        data: &[u8],
+        prev: &[u8],
+        frame: &mut [u8],
+        allow_zero: bool,
+        split: bool,
+        pool: &mut TilePool,
+    ) -> Result<()> {
+        // Index tile spans sequentially (5-byte headers, zero wire-format change) so workers decode in parallel.
+        self.spans.clear();
+        let mut pos = 0usize;
+        for _ in 0..self.metas.len() {
+            let header = data.get(pos..pos + 5).ok_or("truncated tile header")?;
+            let len = u32::from_le_bytes(header[..4].try_into()?) as usize;
+            let k = header[4];
+            pos += 5;
+            let end = pos.checked_add(len).ok_or("tile length overflow")?;
+            if end > data.len() {
+                return Err("truncated tile".into());
+            }
+            self.spans.push(TileSpan { start: pos, end, k });
+            pos = end;
+        }
+        if pos != data.len() {
+            return Err("extra data after tiles".into());
+        }
+        self.failed.store(false, Ordering::Relaxed);
+        *self.error.lock().unwrap() = None;
+        struct Job<'a> {
+            metas: &'a [TileMeta],
+            spans: &'a [TileSpan],
+            data: &'a [u8],
+            prev: &'a [u8],
+            out: Output<'a>,
+            allow_zero: bool,
+            split: bool,
+            failed: &'a AtomicBool,
+            error: &'a Mutex<Option<&'static str>>,
+        }
+        fn record_err(j: &Job<'_>, msg: &'static str) {
+            let mut slot = j.error.lock().unwrap();
+            if slot.is_none() {
+                *slot = Some(msg);
+            }
+            j.failed.store(true, Ordering::Relaxed);
+        }
+        fn worker(j: &Job<'_>, index: usize) -> u64 {
+            if j.failed.load(Ordering::Relaxed) {
+                return 0;
+            }
+            let meta = &j.metas[index];
+            let span = j.spans[index];
+            let bits = &j.data[span.start..span.end];
+            let (tw, th, w, off) = (meta.tw, meta.th, meta.width, meta.offset);
+            if span.k == 255 && j.allow_zero && bits.is_empty() {
+                for yy in 0..th {
+                    let start = off + (meta.y + yy) * w + meta.x;
+                    // SAFETY: disjoint tile rectangle owned exclusively by this worker.
+                    unsafe {
+                        j.out.copy(start, &j.prev[start..start + tw]);
+                    }
+                }
+                return 1;
+            }
+            let mut tile = [0i32; TILE * TILE];
+            let values = &mut tile[..tw * th];
+            let res = if j.split {
+                decode_tile_split_fast(bits, span.k, tw, th, values)
+            } else {
+                decode_tile_fast(bits, span.k, values, j.allow_zero)
+            };
+            if let Err(msg) = res {
+                record_err(j, msg);
+                return 0;
+            }
+            transform(values, tw, th, true);
+            let mut row = [0u8; TILE];
+            for yy in 0..th {
+                let start = off + (meta.y + yy) * w + meta.x;
+                for xx in 0..tw {
+                    let value = j.prev[start + xx] as i32 + values[yy * tw + xx];
+                    if !(0..=255).contains(&value) {
+                        record_err(j, "invalid reconstructed sample");
+                        return 0;
+                    }
+                    row[xx] = value as u8;
+                }
+                // SAFETY: disjoint tile rectangle owned exclusively by this worker.
+                unsafe {
+                    j.out.copy(start, &row[..tw]);
+                }
+            }
+            0
+        }
+        let job = Job {
+            metas: &self.metas,
+            spans: &self.spans,
+            data,
+            prev,
+            out: Output::new(frame),
+            allow_zero,
+            split,
+            failed: &self.failed,
+            error: &self.error,
+        };
+        pool.run(&job, self.metas.len(), worker)?;
+        if self.failed.load(Ordering::Relaxed) {
+            return Err(self
+                .error
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap_or("tile decode failed")
+                .into());
+        }
+        Ok(())
+    }
 }
 /// Reusable parallel CVR v4 split-subband encoder (zero per-frame heap churn after warm-up).
 struct TileResult {

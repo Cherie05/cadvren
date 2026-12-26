@@ -587,6 +587,8 @@ fn warp_tile(c: &Warp<'_>, mut index: usize) -> u64 {
             return 0;
         }
 
+        let block = if c.factor == 2 && plane == 0 { 16 } else { 8 };
+
         // Fast path 3: uniform motion across the entire tile uses contiguous SIMD bilinear warp.
         if uniform {
             let shift_ax = first_a.x * c.factor as i32 / (2 * chroma as i32);
@@ -616,15 +618,7 @@ fn warp_tile(c: &Warp<'_>, mut index: usize) -> u64 {
             let mut occl_uniform = true;
             let mut good_a = false;
             let mut good_b = false;
-            for (idx, (sx, sy)) in [
-                (sx_min, sy_min),
-                (sx_max, sy_min),
-                (sx_min, sy_max),
-                (sx_max, sy_max),
-            ]
-            .into_iter()
-            .enumerate()
-            {
+            let mut check = |idx: usize, sx: i32, sy: i32| {
                 let of = back.field(sx + first_a.x, sy + first_a.y);
                 let ob = level.field(sx + first_b.x, sy + first_b.y);
                 let ga = (first_a.x + of.x).abs() + (first_a.y + of.y).abs() <= 512;
@@ -632,9 +626,41 @@ fn warp_tile(c: &Warp<'_>, mut index: usize) -> u64 {
                 if idx == 0 {
                     good_a = ga;
                     good_b = gb;
-                } else if ga != good_a || gb != good_b {
+                    true
+                } else {
+                    ga == good_a && gb == good_b
+                }
+            };
+            // Check both tile corners and every interior motion-patch sub-block center
+            // so interior disocclusions fall back to per-sub-block occlusion handling.
+            let mut sample_idx = 0usize;
+            for (sx, sy) in [
+                (sx_min, sy_min),
+                (sx_max, sy_min),
+                (sx_min, sy_max),
+                (sx_max, sy_max),
+            ] {
+                if !check(sample_idx, sx, sy) {
                     occl_uniform = false;
                     break;
+                }
+                sample_idx += 1;
+            }
+            if occl_uniform {
+                'interior: for by in (0..th).step_by(block) {
+                    let bh = block.min(th - by);
+                    let cy = (y0 + by + bh / 2).min(h - 1);
+                    let sy = (cy * chroma * 256 / c.factor) as i32;
+                    for bx in (0..tw).step_by(block) {
+                        let bw = block.min(tw - bx);
+                        let cx = (x0 + bx + bw / 2).min(w - 1);
+                        let sx = (cx * chroma * 256 / c.factor) as i32;
+                        if !check(sample_idx, sx, sy) {
+                            occl_uniform = false;
+                            break 'interior;
+                        }
+                        sample_idx += 1;
+                    }
                 }
             }
             if a_in && b_in && occl_uniform {
@@ -689,7 +715,6 @@ fn warp_tile(c: &Warp<'_>, mut index: usize) -> u64 {
 
         // General path: evaluate motion and occlusion once per motion-patch sub-block
         // (16x16 luma / 8x8 chroma at 4K; 8x8 at 1x) and run contiguous SIMD bilinear warps.
-        let block = if c.factor == 2 && plane == 0 { 16 } else { 8 };
         let mut row = [0u8; 64];
         let w_lim = (w as i32 - 1) * 256;
         let h_lim = (h as i32 - 1) * 256;
@@ -891,5 +916,45 @@ mod tests {
             .filter(|&i| out[i] > 80)
             .count();
         assert!(ghosts < 48, "old-position ghost pixels {ghosts}");
+    }
+    #[test]
+    fn uniform_tile_detects_interior_occlusion() {
+        let v = Video {
+            width: 128,
+            height: 64,
+            fps_num: 30,
+            fps_den: 1,
+            chroma: "420jpeg".into(),
+        };
+        let mut a = vec![128; v.size().unwrap()];
+        let mut b = vec![128; v.size().unwrap()];
+        a[..128 * 64].fill(20);
+        b[..128 * 64].fill(220);
+        let flow = Flow::new(&v);
+        let cols = flow.a[0].cols;
+        let rows = flow.a[0].h.div_ceil(STEP);
+        let fwd = Motion { x: 16 * 256, y: 0 };
+        let rev = Motion { x: -16 * 256, y: 0 };
+        for y in 0..rows {
+            for x in 0..cols {
+                flow.a[0].vectors[y * cols + x].store(pack(fwd), Ordering::Relaxed);
+                flow.b[0].vectors[y * cols + x].store(pack(rev), Ordering::Relaxed);
+            }
+        }
+        // Inject an interior reverse-flow inconsistency at the center of tile (0..64, 0..64)
+        // shifted by +16 px (x=48, y=32 -> grid node gx=6, gy=4). The 4 tile corners stay consistent.
+        let bad = Motion {
+            x: 16 * 256,
+            y: 16 * 256,
+        };
+        flow.b[0].vectors[4 * cols + 6].store(pack(bad), Ordering::Relaxed);
+
+        let mut out = vec![0; a.len()];
+        let mut pool = TilePool::new(1, Arc::new(Control::new(100.0)));
+        flow.render(&a, &b, &mut out, 1, &mut pool).unwrap();
+        // Interior pixel at (32, 32) has good_a=false, good_b=true -> must pick frame B (220), not blend (120).
+        assert_eq!(out[32 * 128 + 32], 220);
+        // Corner pixel at (0, 0) remains bidirectionally consistent -> blends (20 + 220) / 2 = 120.
+        assert_eq!(out[0], 120);
     }
 }
