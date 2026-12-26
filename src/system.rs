@@ -274,3 +274,47 @@ pub fn background_worker() {
         );
     }
 }
+
+/// Open a directory (or the parent directory of a file) in the OS file manager without blocking.
+pub fn open_folder(path: &std::path::Path) -> crate::Result<()> {
+    let dir = if path.is_dir() {
+        path
+    } else {
+        path.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."))
+    };
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = Command::new("xdg-open");
+        c.arg(dir);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = Command::new("open");
+        c.arg(dir);
+        c
+    };
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = Command::new("explorer");
+        c.arg(dir);
+        c
+    };
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not open folder: {e}").into())
+}
+
+/// Launch external `ffplay` on a regular media file without blocking the caller.
+pub fn play_media(path: &str) -> crate::Result<()> {
+    if !std::path::Path::new(path).is_file() {
+        return Err("output is not a regular file".into());
+    }
+    Command::new("ffplay")
+        .args(["-autoexit", &crate::ffmpeg_path(path)])
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not start ffplay: {e}").into())
+}

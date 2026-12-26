@@ -5,7 +5,9 @@ mod audio;
 mod benchmark;
 mod benchmark_quality;
 mod preview;
-pub use preview::{media_info, preview_rgb, MediaInfo};
+pub use preview::{
+    compute_crop, media_info, preview_frame, preview_rgb, CropRegion, MediaInfo, PreviewFrame,
+};
 mod codec;
 mod flow;
 mod quality;

@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "name": "cadvren",
+  "version": "0.1.1",
+  "utc_build_timestamp": "2026-12-26T14:27:22Z",
+  "host": {
+    "os_pretty_name": "Ubuntu 26.04.1 LTS",
+    "kernel": "Linux 7.0.0-48-generic",
+    "cpu_model": "AMD Ryzen 5 4600H with Radeon Graphics",
+    "physical_cores": 6,
+    "logical_cpus": 12,
+    "mem_total_kib": 15244428,
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "cargo": "cargo 1.99.1 (5f94df478 2026-08-27)",
+    "ffmpeg": "ffmpeg version 8.0.1-3ubuntu2 Copyright (c) 2000-2025 the FFmpeg developers"
+  },
+  "artifacts": [
+    {
+      "path": "target/release/cadvren",
+      "size_bytes": 913280,
+      "sha256": "5f70fe877630ae40555ca0ccda493abfc5ae6d5fc5e9baf86bbf414570a0a32e"
+    },
+    {
+      "path": "target/release/cadvren-studio",
+      "size_bytes": 5540552,
+      "sha256": "668038249b3f56e85e5e534d5c8bddd94e631156c3bf67e99c73de37d0a161ae"
+    }
+  ],
+  "key_files": [
+    {
+      "path": "Cargo.lock",
+      "size_bytes": 75968,
+      "sha256": "9f535aac398c8e71c2db1364edc389047c13db40eee4614c35834739d889d389"
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.md",
+      "size_bytes": 1375290,
+      "sha256": "8f773da9f1bc7831d449e51af55b1f3a19ddcc987993498d48b8cb36e8c1c3a7"
+    },
+    {
+      "path": "LICENSE-MIT",
+      "size_bytes": 1077,
+      "sha256": "cc24d34a3dae4c7dcfe83781b1a4f4ae5f4585aa5c56aa2c12d73b13e963ea0d"
+    },
+    {
+      "path": "LICENSE-APACHE",
+      "size_bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "DISCLAIMER.md",
+      "size_bytes": 4597,
+      "sha256": "b3271e1696e11f9f1e7e52d7a7cce5ba60f6690b31f75a6c67919ba2202ad42c"
+    }
+  ],
+  "license_audit": {
+    "scope": "resolved Linux x86_64 GUI graph; unused optional/foreign-platform packages in Cargo.lock are not evidence of linkage",
+    "resolved_package_count": 195,
+    "linked_package_count": 160,
+    "missing_notices": 0,
+    "copyleft_or_nonfree_crates": 0,
+    "git_dependencies_in_cargo_lock": 0
+  },
+  "unverified_targets": [
+    "windows-x86_64",
+    "macos-aarch64",
+    "macos-x86_64"
+  ],
+  "provenance_note": "Built and verified locally on Linux x86_64 without CI attestations; verify archive integrity via dist/SHA256SUMS.txt or GitHub release asset digests."
+}

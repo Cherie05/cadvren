@@ -1,0 +1,120 @@
+Cadvren v0.1.1 - Unit, Integration, Format, and Lint Verification Report
+UTC Timestamp: 2026-12-26T14:27:22Z
+OS: Ubuntu 26.04.1 LTS
+Kernel: Linux 7.0.0-48-generic
+CPU: AMD Ryzen 5 4600H with Radeon Graphics (6 physical cores / 12 logical threads)
+RAM Total: 15244428 KiB (14.54 GiB)
+Rustc: rustc 1.99.1 (58cf8f9c3 2026-10-13)
+Cargo: cargo 1.99.1 (5f94df478 2026-08-27)
+FFmpeg: ffmpeg version 8.0.1-3ubuntu2 Copyright (c) 2000-2025 the FFmpeg developers
+target/release/cadvren: 913280 bytes, sha256=5f70fe877630ae40555ca0ccda493abfc5ae6d5fc5e9baf86bbf414570a0a32e
+target/release/cadvren-studio: 5540552 bytes, sha256=668038249b3f56e85e5e534d5c8bddd94e631156c3bf67e99c73de37d0a161ae
+
+=== cargo fmt --check ===
+exit_code=0
+(no output)
+
+=== cargo clippy --offline --all-targets --features gui -- -D warnings ===
+exit_code=0
+Checking cadvren v0.1.1 (.)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.32s
+
+=== cargo test --offline --release ===
+exit_code=0
+running 25 tests
+test benchmark::tests::synthetic_source_is_the_box_downsample_of_independent_reference ... ok
+test codec::tests::lifting_round_trip_varied_sizes ... ok
+test codec::tests::split_tile_decode_round_trips_and_rejects_malformed ... ok
+test path_tests::control_clamps_bounds_and_pacer_tracks_updates_and_cancel ... ok
+test preview::tests::compute_crop_clamps_and_matches_fov_between_1080p_and_4k ... ok
+test preview::tests::compute_crop_handles_fit_mode_and_nonfinite_inputs ... ok
+test codec::tests::tile_codec_round_trip ... ok
+test path_tests::slice_by_8_crc32_matches_byte_by_byte ... ok
+test path_tests::guards_relative_ffmpeg_paths_with_leading_dash_or_protocol_colon ... ok
+test codec::tests::near_lossless_rejects_zero_byte_tie ... ok
+test preview::tests::compute_crop_handles_small_dimensions_and_cap ... ok
+test simd::cubic_tests::quarters_dispatch_equals_scalar_at_edges_and_tails ... ok
+test simd::lifting_tests::all_line_sizes_and_negative_coefficients_match_scalar ... ok
+test simd::tests::dispatch_matches_scalar_for_varied_lengths ... ok
+test tiles::tests::governor_duty_plan_and_jitter_backoff_stay_bounded ... ok
+test simd::warp_tests::bilinear_and_gate_backends_match ... ok
+test codec::tests::rice_bit_buffer_matches_reference_and_fuzz_rejects_safely ... ok
+test scale::tests::cache_respects_neighbor_halo ... ok
+test scale::projection_tests::box_downsampling_recovers_every_source_sample ... ok
+test scale::backend_tests::full_image_scalar_equals_dispatched ... ok
+test flow::tests::follows_horizontal_translation ... ok
+test tiles::tests::worker_reductions_are_reported_after_the_completion_barrier ... ok
+test system::tests::background_child_is_counted_and_lower_priority ... ok
+test flow::tests::tracks_thirty_two_pixel_translation_without_double_shape ... ok
+test allocation::processing_hot_loop_has_zero_allocations ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 21 tests
+test interpolation_blends_and_avoids_blend_at_scene_cut ... ok
+test default_cut_threshold_holds_mid_contrast_cut_and_tracks_motion ... ok
+test play_rejects_non_file_urls_and_flags ... ok
+test compressed_temporal_frames_round_trip_across_partial_tiles ... ok
+test running_job_can_be_cancelled ... ok
+test v1_container_is_still_supported ... ok
+test lossless_round_trip_and_corruption_detection ... ok
+test v3_indexed_container_is_still_supported ... ok
+test v2_container_is_still_supported ... ok
+test upscale_box_means_preserve_source_planes ... ok
+test decode_reports_lossless_vs_near_lossless_mode ... ok
+test rejects_invalid_input_and_same_file ... ok
+test processed_cvr_export_streams_without_intermediate_y4m ... ok
+test v4_near_lossless_is_smaller_and_exceeds_49_db ... ok
+test indexed_archive_seeks_across_keyframes ... ok
+test frame_bytes_are_identical_with_one_and_four_workers ... ok
+test indexed_frame_excerpt_and_preview_use_selected_position ... ok
+test benchmark_quality_is_measured_against_independent_reference ... ok
+test native_benchmark_counts_frames_sizes_and_resumes ... ok
+test ffmpeg_video_and_audio_round_trip_when_available ... ok
+test v4_audio_packet_round_trip_when_ffmpeg_is_available ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+
+
+running 1 test
+test cvr_parser_survives_mutated_truncated_and_random_inputs ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `release` profile [optimized] target(s) in 0.09s
+     Running unittests src/lib.rs (target/release/deps/cadvren-1cbd9aa349cbfa1f)
+     Running unittests src/main.rs (target/release/deps/cadvren-07b32208c23a8681)
+     Running tests/cli.rs (target/release/deps/cli-6a10f3c2768c9c9f)
+     Running tests/cvr_fuzz.rs (target/release/deps/cvr_fuzz-a7c31f2f6bad6ab4)
+   Doc-tests cadvren
+
+=== cargo test --offline --release --features gui --bin cadvren-studio ===
+exit_code=0
+running 5 tests
+test tests::summarize_error_strips_svt_banner_and_keeps_raw_detail ... ok
+test tests::control_sync_preset_duty_and_clear_preview ... ok
+test tests::normalize_and_canonical_dedup_work ... ok
+test tests::queue_handles_cancelled_failed_retry_and_lifecycle ... ok
+test tests::font_definitions_places_proggy_first_and_missing_fallbacks_are_safe ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling cadvren v0.1.1 (.)
+    Finished `release` profile [optimized] target(s) in 12.25s
+     Running unittests src/studio.rs (target/release/deps/cadvren_studio-c42e69ca28cd524d)
+
+=== cargo build --offline --release --all-targets --features gui ===
+exit_code=0
+Compiling cadvren v0.1.1 (.)
+    Finished `release` profile [optimized] target(s) in 43.54s

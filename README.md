@@ -2,7 +2,7 @@
 
 Cadvren is an offline, CPU-based video processing engine (`cadvren` CLI and Rust library), lossless archive format (`.cvr`), and optional native desktop app (`cadvren-studio`). It performs 2x upscaling, 2x frame interpolation, AV1 video export, and lossless decoded-frame archival without GPU requirements, AI model weights, or network calls. Dual-licensed under `MIT OR Apache-2.0`.
 
-Automated CI is not configured for `v0.1.0`. This release is verified locally on Linux `x86_64` (AVX2); Windows and macOS builds remain unverified on target hardware. See [DISCLAIMER.md](DISCLAIMER.md) before production use.
+Automated CI is not configured for `v0.1.1`. This release is verified locally on Linux `x86_64` (AVX2); Windows and macOS builds remain unverified on target hardware. See [DISCLAIMER.md](DISCLAIMER.md) before production use.
 
 ## Capabilities and Pipeline Architecture
 
@@ -125,22 +125,25 @@ CLI output paths are overwritten; input and output must be distinct regular file
 
 ## Desktop App (`cadvren-studio`)
 
-Launch `target/release/cadvren-studio`. Drag video files onto the window or enter a path, choose a process (`enhance`, `upscale`, `interpolate`, `encode`, `decode`), output format, preset, and worker count, then start the queue. A demo clip is included at [examples/cadvren-demo.mp4](examples/cadvren-demo.mp4).
+Launch `target/release/cadvren-studio`. Drag video files onto the window, click **Browse...** (uses installed `zenity`/`kdialog` on Linux, PowerShell on Windows, or `osascript` on macOS), or paste a path and press **Enter** (surrounding whitespace and matching quotes are trimmed; duplicates are detected by canonical path). Choose a process (`enhance`, `upscale`, `interpolate`, `encode`, `decode`), output format, preset, worker count, and mode-specific options (**Cut threshold** for `interpolate`/`enhance`, **Start frame** for `decode`), then start the queue. A demo clip is included at [examples/cadvren-demo.mp4](examples/cadvren-demo.mp4).
 
-- Displays frame counts, FPS, scene cuts, static-tile reuse, ETA (when frame count is known), and on Linux both engine and combined process-tree CPU/RSS.
-- Supports live **Duty %** adjustment and **Cancel** after the current frame.
+- Enforces valid control combinations automatically (`encode` locks output to `.cvr`, `decode` disallows `.cvr`, **Near-lossless** enables only for `.cvr`, **Copy audio** disables on `.y4m`, and waiting non-custom job extensions stay synced).
+- Displays a live progress bar, frame counts, FPS, scene cuts, static-tile reuse (on `upscale`/`enhance`), ETA (when frame count is known), output file size on completion, and on Linux both engine and combined process-tree CPU/RSS (non-Linux shows `"System CPU/RSS HUD: Linux only"`).
+- Supports live **Duty %** adjustment (showing `"Custom (based on <preset>)"` when diverging from preset default), **Cancel** (`Esc`), **Remove** (`Delete` when idle), **Clear completed**, **Retry failed/cancelled** (with guarded **Delete partial & retry** for newly created failed outputs), **Play**, and **Open folder**.
+- Intercepts window close during an active job with a confirmation modal and cancels cleanly on exit (`on_exit` + `Drop`), terminating child `ffmpeg` processes.
+- Summarizes errors cleanly (stripping `Svt[info]:` banners) with a collapsible **Details** drawer and **Copy error** button, while keeping transient metadata/preview/picker warnings in separate dismissible notices.
 - Refuses to overwrite existing output paths and stops the queue at the first failed or cancelled job.
-- Choose **encode** before adding a job to default its extension to `.cvr` (other modes default to `.mkv`); update queued output paths manually if you switch process afterward.
-- Select a job and click **Preview selected** (or scrub **Position (s)** and click **Inspect position**) to inspect input and output frames side by side via external FFmpeg. Preview frames are currently rendered at a fixed `480x270` raster before zoom scaling.
+- Loads existing OS sans-serif/Indic/Latin fallback fonts (up to 25 MiB) behind embedded `ProggyForever` when available.
+- Frame Inspector supports `1.0x` fit (`480x270`) and `> 1.0x` native-resolution crop zoom (`TextureOptions::NEAREST`, matching FOV across input and output) with **Pan X** / **Pan Y** sliders, drag-to-pan, release-to-refresh scrubbing, loading indicator, and `"Output file not generated yet"` state.
 
 ## Verification and Test Reports
 
-Release `v0.1.0` is verified locally on Linux `x86_64` (Ubuntu `26.04.1 LTS`, `Linux 7.0.0-48-generic`, Ryzen 5 4600H, `14.54 GiB` RAM, `rustc 1.99.1`, FFmpeg `8.0.1`): `44 / 44` default release tests (`22` unit, `21` CLI integration, `1` CVR fuzz) plus `2 / 2` `cadvren-studio` unit tests, `cargo fmt --check`, and `cargo clippy --offline --all-targets --features gui -- -D warnings`. Windows and macOS targets remain `UNVERIFIED`.
+Release `v0.1.1` is verified locally on Linux `x86_64` (Ubuntu `26.04.1 LTS`, `Linux 7.0.0-48-generic`, Ryzen 5 4600H, `14.54 GiB` RAM, `rustc 1.99.1`, FFmpeg `8.0.1`). Windows and macOS targets remain `UNVERIFIED`.
 
-- [docs/verification/v0.1.0-test-report.md](docs/verification/v0.1.0-test-report.md) — Human-readable end-to-end verification report for the final `v0.1.0` binaries
-- [docs/verification/v0.1.0-e2e-verification.json](docs/verification/v0.1.0-e2e-verification.json) — Machine-readable measured E2E outputs, hashes, timings, PSNR/SSIM, RSS, and cancellation results
-- [docs/verification/v0.1.0-unit-integration-report.txt](docs/verification/v0.1.0-unit-integration-report.txt) — Sanitized verbatim `fmt`, `clippy`, and release test log
-- [docs/verification/v0.1.0-build-manifest.json](docs/verification/v0.1.0-build-manifest.json) — Binary sizes, SHA-256 hashes, license audit summary, and unverified-target list
+- [docs/verification/v0.1.1-studio-verification.md](docs/verification/v0.1.1-studio-verification.md) — `v0.1.1` Studio, native-crop preview, and fallback font verification report
+- [docs/verification/v0.1.1-unit-integration-report.txt](docs/verification/v0.1.1-unit-integration-report.txt) — Sanitized verbatim `fmt`, `clippy`, and `v0.1.1` release test log
+- [docs/verification/v0.1.1-build-manifest.json](docs/verification/v0.1.1-build-manifest.json) — `v0.1.1` binary sizes, SHA-256 hashes, license audit summary, and unverified-target list
+- [docs/verification/v0.1.0-test-report.md](docs/verification/v0.1.0-test-report.md) / [docs/verification/v0.1.0-e2e-verification.json](docs/verification/v0.1.0-e2e-verification.json) — Historical `v0.1.0` CLI end-to-end verification (preserved unmodified)
 - [docs/verification/M5-full-compute30.jsonl](docs/verification/M5-full-compute30.jsonl) / [docs/verification/M5-full-turbo-v2.jsonl](docs/verification/M5-full-turbo-v2.jsonl) — Historical 7,200-frame `mixed-v2` logs (earlier pre-fix binary hashes)
 
 ## Project Layout and Documentation

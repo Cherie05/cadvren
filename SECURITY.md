@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Only the latest release (`0.1.0`) on the main branch receives security fixes.
+Only the latest release (`0.1.1`) on the main branch receives security fixes.
 
 ## Reporting a Vulnerability
 

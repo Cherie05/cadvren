@@ -4,6 +4,24 @@ All notable changes to Cadvren are documented in this file. The format follows [
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-26
+
+### Added
+- Native-resolution crop zoom in `cadvren preview_frame` (`src/preview.rs`) and `cadvren-studio` using `TextureOptions::NEAREST`, normalized `(pan_x, pan_y)` FOV matching between input and output, Pan X/Y sliders, drag-to-pan, loading indicator, and `"Output file not generated yet"` state.
+- Zero-dependency OS ergonomics in `cadvren-studio`: `Browse...` file picker (`zenity`/`kdialog` on Linux, PowerShell `OpenFileDialog` on Windows, `osascript` on macOS), **Play** (`ffplay`) and **Open folder** (`xdg-open`/`explorer`/`open`) buttons in `src/system.rs`, bounded read-only system fallback font loading behind `ProggyForever` (<= 25 MiB budget), Enter-to-add with quote/whitespace trimming, `canonicalize()` deduplication, hover tooltips, and `Escape`/`Delete` shortcuts.
+- Studio controls for `--cut-threshold` (`0.05..=0.50`, default `0.15` for `interpolate`/`enhance`) and `--start-frame` (for `decode`), `egui::ProgressBar`, status colors, empty-state copy, output file size on completion, conditional tile-reuse text (`upscale`/`enhance` only), **Clear completed**, and **Retry failed/cancelled** (with guarded **Delete partial & retry** for newly created failed outputs).
+- Unit tests in `src/preview.rs` (`compute_crop` FOV parity, clamping, non-finite inputs, cap) and `src/studio.rs` (control synchronization, `Preset`/`Duty %` custom indicator, `clear_preview()`, `Cancelled`/`Failed`/retry lifecycle, `summarize_error()`, path normalization/dedup, and safe missing fallback font handling).
+
+### Fixed
+- Added `eframe::App::on_exit`, `Drop`, and `close_requested()` / `ViewportCommand::CancelClose` confirmation modal so closing Studio mid-job cancels cleanly and reaps child FFmpeg processes.
+- Synchronized `Process`, `Output`, `Near-lossless CVR (>49 dB)`, and `Copy audio` invariants continuously (`encode` locked to `cvr`; `decode` disallows `cvr`; `near-lossless` disabled off `cvr`; `Copy audio` disabled on `y4m`; waiting non-custom job extensions update automatically).
+- Added explicit `"Custom (based on <preset>)"` indicator when `Duty %` diverges from the selected preset default.
+- Cleared stale `before`/`after` preview textures and bumped `preview_generation` in `clear_preview()` on `add()`, selection change, and `Remove`.
+- Replaced untyped status strings with a structured `JobStatus` enum distinguishing `Cancelled` from `Failed`.
+- Replaced overflowing horizontal rows and hardcoded `desired_width(550.0)` / `max_height(180.0)` with `horizontal_wrapped`, dynamic widths, and proportional queue scroll height.
+- Added `summarize_error()` stripping `Svt[info]:` banners for truncated inline summaries while retaining full raw stderr in a collapsible scrollable **Details** drawer with **Copy error** (`ctx.copy_text`), and moved transient metadata/preview/picker warnings into separate dismissible notices.
+- Displayed `"System CPU/RSS HUD: Linux only"` on non-Linux builds.
+
 ## [0.1.0] - 2026-12-26
 
 ### Added
