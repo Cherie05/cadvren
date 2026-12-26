@@ -18,6 +18,6 @@ We pledge to make participation in Cadvren a harassment-free, respectful experie
 
 ## Enforcement
 
-Project maintainers may remove, edit, or reject comments, commits, issues, or pull requests that violate this Code of Conduct, and may restrict participation for repeated or severe violations. Report concerns privately to the repository maintainers once a public host and contact channel are configured.
+Project maintainers may remove, edit, or reject comments, commits, issues, or pull requests that violate this Code of Conduct, and may restrict participation for repeated or severe violations. Report concerns privately through the repository's maintainers on GitHub (`https://github.com/Cherie05/cadvren`).
 
 Adapted from the [Contributor Covenant](https://www.contributor-covenant.org/) v2.1 principles.

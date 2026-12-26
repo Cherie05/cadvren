@@ -160,6 +160,38 @@ impl Studio {
             let _ = sender.send(Event::Metadata(media_path, result));
         });
     }
+    fn cached_total(job: &Job) -> Option<u64> {
+        job.total_frames.or_else(|| {
+            job.media.as_ref().and_then(|info| {
+                info.frames.or_else(|| {
+                    info.duration
+                        .zip(info.fps)
+                        .map(|(d, f)| (d * f).round() as u64)
+                })
+            })
+        })
+    }
+    fn font_definitions() -> egui::FontDefinitions {
+        let mut fonts = egui::FontDefinitions::default();
+        let name = "ProggyForever".to_string();
+        fonts.font_data.insert(
+            name.clone(),
+            Arc::new(egui::FontData::from_static(include_bytes!(
+                "../assets/fonts/ProggyForever-Regular.ttf"
+            ))),
+        );
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .insert(0, name.clone());
+        fonts
+            .families
+            .entry(egui::FontFamily::Monospace)
+            .or_default()
+            .insert(0, name);
+        fonts
+    }
     fn start(&mut self) {
         if self.running {
             return;
@@ -169,19 +201,22 @@ impl Studio {
             .iter()
             .enumerate()
             .filter(|(_, j)| j.status == "Waiting")
-            .map(|(i, j)| (i, j.input.clone(), j.output.clone()))
+            .map(|(i, j)| (i, j.input.clone(), j.output.clone(), Self::cached_total(j)))
             .collect();
         if jobs.is_empty() {
             self.status = "Add videos to the queue first.".into();
             return;
         }
-        if jobs.iter().any(|(_, _, output)| Path::new(output).exists()) {
+        if jobs
+            .iter()
+            .any(|(_, _, output, _)| Path::new(output).exists())
+        {
             self.status =
                 "An output already exists. Choose a different output path before starting.".into();
             return;
         }
         let mut outputs = std::collections::HashSet::new();
-        if jobs.iter().any(|(_, _, output)| !outputs.insert(output)) {
+        if jobs.iter().any(|(_, _, output, _)| !outputs.insert(output)) {
             self.status = "Each queued job needs a different output path.".into();
             return;
         }
@@ -202,12 +237,14 @@ impl Studio {
         self.status = "Processing queue…".into();
         std::thread::spawn(move || {
             let mut queue_result = Ok(());
-            for (i, input, output) in jobs {
-                let total = cadvren::media_info(&input).ok().and_then(|info| {
-                    info.frames.or_else(|| {
-                        info.duration
-                            .zip(info.fps)
-                            .map(|(d, f)| (d * f).round() as u64)
+            for (i, input, output, cached_total) in jobs {
+                let total = cached_total.or_else(|| {
+                    cadvren::media_info(&input).ok().and_then(|info| {
+                        info.frames.or_else(|| {
+                            info.duration
+                                .zip(info.fps)
+                                .map(|(d, f)| (d * f).round() as u64)
+                        })
                     })
                 });
                 let _ = sender.send(Event::Total(i, total));
@@ -586,22 +623,145 @@ fn main() -> eframe::Result<()> {
         "Cadvren Studio",
         options,
         Box::new(|context| {
-            let mut fonts = egui::FontDefinitions::empty();
-            let name = "ProggyForever".to_string();
-            fonts.font_data.insert(
-                name.clone(),
-                Arc::new(egui::FontData::from_static(include_bytes!(
-                    "../assets/fonts/ProggyForever-Regular.ttf"
-                ))),
-            );
-            fonts
-                .families
-                .insert(egui::FontFamily::Proportional, vec![name.clone()]);
-            fonts
-                .families
-                .insert(egui::FontFamily::Monospace, vec![name]);
-            context.egui_ctx.set_fonts(fonts);
+            context.egui_ctx.set_fonts(Studio::font_definitions());
             Ok(Box::new(Studio::default()))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEST_DIR: AtomicU64 = AtomicU64::new(0);
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new() -> Self {
+            let pid = std::process::id();
+            let seq = NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("cadvren-studio-test-{pid}-{seq}"));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+        fn path(&self, name: &str) -> String {
+            self.0.join(name).to_string_lossy().into_owned()
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn font_definitions_places_proggy_first() {
+        let fonts = Studio::font_definitions();
+        assert!(fonts.font_data.contains_key("ProggyForever"));
+        assert_eq!(
+            fonts
+                .families
+                .get(&egui::FontFamily::Proportional)
+                .and_then(|v| v.first())
+                .map(String::as_str),
+            Some("ProggyForever")
+        );
+        assert_eq!(
+            fonts
+                .families
+                .get(&egui::FontFamily::Monospace)
+                .and_then(|v| v.first())
+                .map(String::as_str),
+            Some("ProggyForever")
+        );
+    }
+
+    #[test]
+    fn queue_handles_missing_duplicates_cached_media_and_start_guards() {
+        let dir = TempDir::new();
+        let input = dir.path("clip.y4m");
+        let y4m = b"YUV4MPEG2 W2 H2 F24:1 Ip A0:0 C420jpeg\nFRAME\n\x01\x02\x03\x04\x05\x06";
+        fs::write(&input, y4m).unwrap();
+
+        let mut studio = Studio::default();
+        studio.start();
+        assert!(!studio.running);
+        assert!(studio.status.contains("Add videos"));
+
+        studio.add(dir.path("missing.y4m"));
+        assert!(studio.jobs.is_empty());
+        assert!(studio.status.contains("File not found"));
+
+        studio.command = "encode".into();
+        studio.add(input.clone());
+        assert_eq!(studio.jobs.len(), 1);
+        assert_eq!(studio.selected, Some(0));
+        assert!(studio.jobs[0].output.ends_with(".cvr"));
+
+        // Duplicate input is ignored.
+        studio.add(input.clone());
+        assert_eq!(studio.jobs.len(), 1);
+
+        // Cached media helper preference order: total_frames > media.frames > duration * fps.
+        studio.jobs[0].media = Some(cadvren::MediaInfo {
+            width: 2,
+            height: 2,
+            frames: None,
+            duration: Some(2.5),
+            fps: Some(24.0),
+        });
+        assert_eq!(Studio::cached_total(&studio.jobs[0]), Some(60));
+        studio.jobs[0].media.as_mut().unwrap().frames = Some(42);
+        assert_eq!(Studio::cached_total(&studio.jobs[0]), Some(42));
+        studio.jobs[0].total_frames = Some(7);
+        assert_eq!(Studio::cached_total(&studio.jobs[0]), Some(7));
+
+        // Refuse to start when output already exists.
+        let existing = dir.path("exists.y4m");
+        fs::write(&existing, b"old").unwrap();
+        studio.jobs[0].output = existing;
+        studio.start();
+        assert!(!studio.running);
+        assert!(studio.status.contains("already exists"));
+
+        // Refuse to start when two queued jobs share an output path.
+        let input2 = dir.path("clip2.y4m");
+        fs::write(&input2, y4m).unwrap();
+        studio.add(input2);
+        let shared = dir.path("shared.y4m");
+        studio.jobs[0].output = shared.clone();
+        studio.jobs[1].output = shared;
+        studio.start();
+        assert!(!studio.running);
+        assert!(studio.status.contains("different output"));
+
+        // Run a tiny pure-Rust upscale job to verify start/done lifecycle and cached total reuse.
+        studio.jobs.truncate(1);
+        studio.command = "upscale".into();
+        let output = dir.path("out.y4m");
+        studio.jobs[0].output = output.clone();
+        studio.jobs[0].total_frames = Some(1);
+        studio.start();
+        assert!(studio.running);
+        assert!(studio.control.is_some());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut saw_total = None;
+        let mut finished = false;
+        while Instant::now() < deadline && !finished {
+            match studio.receiver.recv_timeout(Duration::from_millis(50)) {
+                Ok(Event::Total(0, total)) => saw_total = total,
+                Ok(Event::Done(usize::MAX, res)) => {
+                    res.unwrap();
+                    finished = true;
+                }
+                Ok(_) | Err(_) => {}
+            }
+        }
+        assert!(finished);
+        assert_eq!(saw_total, Some(1));
+        assert!(Path::new(&output).is_file());
+    }
 }

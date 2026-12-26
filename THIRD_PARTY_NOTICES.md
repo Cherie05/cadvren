@@ -1,6 +1,16 @@
 # Third-party notices
 
-Resolved Linux x86_64 normal/build dependencies with the GUI feature. These notices preserve upstream grants; they are not a patent clearance. Project code is MIT OR Apache-2.0.
+Scope: All 160 linked Rust crates for the Linux `x86_64` build with `--features gui`, audited in `docs/verification/M5-license-inventory.json` (195 resolved packages) and `docs/verification/M5-notice-sources.json` (160 linked packages, 0 missing, 0 copyleft/non-free crates, 0 git dependencies). Windows and macOS platform-specific transitive crates have not yet been audited into this file.
+
+Additional bundled attributions:
+- Embedded font `assets/fonts/ProggyForever-Regular.ttf` (MIT License; see `assets/fonts/README.md`, `assets/fonts/LICENSE-ProggyForever.txt`, and the final section of this file).
+- Upstream `egui`/`eframe`, `profiling`, and `gl-rs` license texts preserved in `assets/upstream-licenses/`.
+
+External subprocess boundary:
+- `ffmpeg` and `ffplay` (and codecs such as `libsvtav1` or `libaom-av1`) are not linked into Cadvren. They are invoked strictly as separate, user-installed OS subprocesses; Cadvren binaries remain `MIT OR Apache-2.0`.
+
+Patent-hygiene notice:
+- Cadvren does not include rANS/ANS entropy coders, internal H.264/HEVC encoder or decoder linkage, third-party AI model weights, or non-commercial training datasets. These notices preserve upstream copyright/license grants; they do not constitute patent clearance or legal advice. Project code is licensed under `MIT OR Apache-2.0`.
 
 ## ab_glyph 0.2.33
 

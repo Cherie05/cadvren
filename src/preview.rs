@@ -127,7 +127,7 @@ pub fn preview_rgb(path: &str, seconds: f64) -> Result<Vec<u8>> {
             temp.name()?,
             Options {
                 cpu: 100.0,
-                cut: 0.35,
+                cut: crate::DEFAULT_CUT_THRESHOLD,
                 threads: 1,
                 control: None,
                 start_frame: frame,

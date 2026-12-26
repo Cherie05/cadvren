@@ -77,6 +77,7 @@ fn tile(c: &Scale<'_>, mut index: usize) -> u64 {
             }) {
                 for y in 2 * ty..2 * (ty + th) {
                     let r = di + y * dw + 2 * tx..di + y * dw + 2 * (tx + tw);
+                    // SAFETY: disjoint output tile rows owned exclusively by this worker.
                     unsafe {
                         c.dst.copy(r.start, &old_dst[r]);
                     }
@@ -138,6 +139,7 @@ fn rectangle<const SIDE: usize, const CUBIC: usize, const TENSOR: usize, const B
         }) {
             for y in 2 * ty..2 * (ty + th) {
                 let r = di + y * dw + 2 * tx..di + y * dw + 2 * (tx + tw);
+                // SAFETY: disjoint output sub-rectangle owned exclusively by this worker.
                 unsafe {
                     c.dst.copy(r.start, &old_dst[r]);
                 }

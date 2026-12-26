@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 const MAX_FRAME: usize = 256 * 1024 * 1024;
 const MAX_HEADER: usize = 4096;
+pub(crate) const DEFAULT_CUT_THRESHOLD: f64 = 0.15;
 const MAGIC_V1: &[u8; 8] = b"CADVRN01";
 const MAGIC_V2: &[u8; 8] = b"CADVRN02";
 const MAGIC_V3: &[u8; 8] = b"CADVRN03";
@@ -221,9 +222,16 @@ fn distinct(input: &str, output: &str) -> Result<()> {
 pub struct Control {
     cpu: AtomicU64,
     cancelled: AtomicBool,
+    watch_signals: bool,
 }
 impl Control {
     pub fn new(cpu: f64) -> Self {
+        Self::inner(cpu, false)
+    }
+    fn for_cli(cpu: f64) -> Self {
+        Self::inner(cpu, true)
+    }
+    fn inner(cpu: f64, watch_signals: bool) -> Self {
         Self {
             cpu: AtomicU64::new(
                 if cpu.is_finite() {
@@ -234,6 +242,7 @@ impl Control {
                 .to_bits(),
             ),
             cancelled: AtomicBool::new(false),
+            watch_signals,
         }
     }
     pub fn set_cpu(&self, cpu: f64) {
@@ -247,6 +256,7 @@ impl Control {
     }
     fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
+            || (self.watch_signals && crate::system::is_interrupted())
     }
 }
 struct Pacer {
@@ -338,7 +348,7 @@ struct Options {
 fn parse_options(args: &[String]) -> Result<Options> {
     let mut preset = "balanced";
     let mut max_cpu = None;
-    let mut cut = 0.35;
+    let mut cut = DEFAULT_CUT_THRESHOLD;
     let mut threads = 4usize;
     let mut start_frame = 0u64;
     let mut near_lossless = false;
@@ -445,11 +455,19 @@ fn process(
     progress: &mut dyn FnMut(Progress),
 ) -> Result<()> {
     distinct(input, output)?;
-    let mut src = video_io::VideoReader::open(input, opts.preset.thread_cap(opts.threads))?;
-    process_stream(command, &mut src, &opts, progress, |v| {
-        sink::Sink::file(output, Some(input), &opts, v, command == "encode")
-    })?;
-    Ok(())
+    let output_existed = Path::new(output).exists();
+    let result = (|| {
+        let mut src = video_io::VideoReader::open(input, opts.preset.thread_cap(opts.threads))?;
+        process_stream(command, &mut src, &opts, progress, |v| {
+            sink::Sink::file(output, Some(input), &opts, v, command == "encode")
+        })?;
+        Ok(())
+    })();
+    if result.is_err() && !output_existed && opts.control.as_ref().is_some_and(|c| c.is_cancelled())
+    {
+        let _ = fs::remove_file(output);
+    }
+    result
 }
 fn process_stream(
     command: &str,
@@ -511,7 +529,7 @@ fn process_stream(
         .control
         .clone()
         .unwrap_or_else(|| Arc::new(Control::new(opts.cpu)));
-    let mut pool = tiles::TilePool::new(opts.preset.thread_cap(opts.threads), control);
+    let mut pool = tiles::TilePool::new(opts.preset.thread_cap(opts.threads), control.clone());
     let static_mask: Option<Vec<std::sync::atomic::AtomicU8>> = if scale {
         Some(
             (0..scale::tile_count(&input_video))
@@ -523,9 +541,15 @@ fn process_stream(
     };
     let (mut source_seconds, mut compute_seconds, mut sink_seconds) = (0.0, 0.0, 0.0);
     loop {
+        if control.is_cancelled() {
+            return Err("job cancelled".into());
+        }
         let source_start = Instant::now();
         let available = src.frame(&mut raw)?;
         source_seconds += source_start.elapsed().as_secs_f64();
+        if control.is_cancelled() {
+            return Err("job cancelled".into());
+        }
         if !available {
             break;
         }
@@ -690,7 +714,7 @@ fn read_index(r: &mut BufReader<File>, first_frame: u64, v4: bool) -> Result<Arc
     }
     let (data_end, audio) = if v4 {
         let offset = read_u64(r)?;
-        if offset < first_frame + 4 || entries.iter().any(|&e| e >= offset - 4) {
+        if offset < first_frame + 4 || entries.last().is_some_and(|&e| e >= offset - 4) {
             return Err("invalid audio/index boundary".into());
         }
         let info = audio::inspect(r, offset, start)?;
@@ -712,6 +736,20 @@ fn decode(
     progress: &mut dyn FnMut(Progress),
 ) -> Result<()> {
     distinct(input, output)?;
+    let output_existed = Path::new(output).exists();
+    let result = decode_inner(input, output, opts.clone(), progress);
+    if result.is_err() && !output_existed && opts.control.as_ref().is_some_and(|c| c.is_cancelled())
+    {
+        let _ = fs::remove_file(output);
+    }
+    result
+}
+fn decode_inner(
+    input: &str,
+    output: &str,
+    opts: Options,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<()> {
     let mut r = BufReader::new(File::open(input)?);
     let mut magic = [0; 8];
     r.read_exact(&mut magic)?;
@@ -790,6 +828,9 @@ fn decode(
     let mut pacer = Pacer::new(opts.cpu, opts.control.clone());
     let mut whole_sequence = true;
     loop {
+        if opts.control.as_ref().is_some_and(|c| c.is_cancelled()) {
+            return Err("job cancelled".into());
+        }
         if opts.limit.is_some_and(|n| written >= n) {
             whole_sequence = false;
             break;
@@ -873,11 +914,16 @@ fn decode(
         return Err("start frame is past the end of the archive".into());
     }
     w.finish()?;
-    eprintln!("Decoded {written} lossless frames.");
+    let mode = if v4 && features & 1 != 0 {
+        "near-lossless"
+    } else {
+        "lossless"
+    };
+    eprintln!("Decoded {written} {mode} frames.");
     Ok(())
 }
 fn usage() {
-    println!("Cadvren — offline CPU video processing\n\nUsage:\n  cadvren <upscale|interpolate|enhance|encode|decode> INPUT OUTPUT [options]\n  cadvren play INPUT\n  cadvren bench [--width N --height N --frames N]\n  cadvren quality INPUT [--frames 8]\n  cadvren verify-bench [--frames 12 --preset turbo --case compute30 --log PATH]\n  cadvren verify-bench --full --preset all --case all --resume\n\nCommands:\n  upscale      edge-directed 2× upscaling\n  interpolate  motion-compensated 2× frame rate\n  enhance      upscale and interpolate\n  encode       lossless .cvr archive\n  decode       decode .cvr archive\n  play         view a video with external ffplay\n  bench        run a synthetic in-memory benchmark\n\nOptions:\n  --preset eco|balanced|turbo   Duty-cycle pacing (default balanced)\n  --max-cpu 1..100             Engine duty-cycle target\n  --threads 1..64              Engine workers / derived FFmpeg cap (default 4)\n  --start-frame N              Decode starting at zero-based frame N\n  --near-lossless              Guarded delta=2 CVR v4 encoding (>49 dB)\n  --frames N                   Decode at most N frames (or benchmark calibration count)\n  --log PATH                   JSONL output path for verify-bench (default benchmark-results.jsonl)\n  --no-audio                   Omit passthrough audio\n  --cut-threshold 0..1          Normalized luma difference (default 0.35)\n\nY4M works directly. MP4/MKV/WebM require FFmpeg; output is AV1. See README.md.");
+    println!("Cadvren — offline CPU video processing\n\nUsage:\n  cadvren <upscale|interpolate|enhance|encode|decode> INPUT OUTPUT [options]\n  cadvren play INPUT\n  cadvren bench [--width N --height N --frames N]\n  cadvren quality INPUT [--frames 8]\n  cadvren verify-bench [--frames 12 --preset turbo --case compute30 --log PATH]\n  cadvren verify-bench --full --preset all --case all --resume\n\nCommands:\n  upscale      edge-directed 2× upscaling\n  interpolate  motion-compensated 2× frame rate\n  enhance      upscale and interpolate\n  encode       lossless .cvr archive\n  decode       decode .cvr archive\n  play         view a video with external ffplay\n  bench        run a synthetic in-memory benchmark\n\nOptions:\n  --preset eco|balanced|turbo   Duty-cycle pacing (default balanced)\n  --max-cpu 1..100             Engine duty-cycle target\n  --threads 1..64              Engine workers / derived FFmpeg cap (default 4)\n  --start-frame N              Decode starting at zero-based frame N\n  --near-lossless              Guarded delta ∈ {{8, 4, 2}} CVR v4 encoding (>49 dB)\n  --frames N                   Decode at most N frames (or benchmark calibration count)\n  --log PATH                   JSONL output path for verify-bench (default benchmark-results.jsonl)\n  --audio                      Preserve passthrough audio (default)\n  --no-audio                   Omit passthrough audio\n  --cut-threshold 0..1          Normalized luma difference (default 0.15)\n\nY4M works directly. MP4/MKV/WebM require FFmpeg; output is AV1. See README.md.");
 }
 fn bench(args: &[String]) -> Result<()> {
     let (mut width, mut height, mut frames) = (640usize, 360usize, 10usize);
@@ -1010,7 +1056,7 @@ impl Default for JobSettings {
     fn default() -> Self {
         Self {
             cpu: 50.0,
-            cut: 0.35,
+            cut: DEFAULT_CUT_THRESHOLD,
             threads: 4,
             preset: Preset::Balanced,
             near_lossless: false,
@@ -1119,7 +1165,7 @@ pub fn cli_run() -> Result<()> {
     if !Path::new(&args[2]).is_file() {
         return Err("input is not a regular file".into());
     }
-    let opts = parse_options(&args[4..])?;
+    let mut opts = parse_options(&args[4..])?;
     if command != "encode"
         && opts.near_lossless
         && !Path::new(&args[3])
@@ -1134,6 +1180,8 @@ pub fn cli_run() -> Result<()> {
     if command != "decode" && opts.start_frame != 0 {
         return Err("--start-frame is only supported by decode".into());
     }
+    system::install_signal_handlers();
+    opts.control = Some(Arc::new(Control::for_cli(opts.cpu)));
     let mut last = Instant::now();
     let mut progress = |p: Progress| {
         if last.elapsed() >= Duration::from_secs(2) {
@@ -1180,5 +1228,37 @@ mod path_tests {
             }
             assert_eq!(super::crc32(&data), !ref_crc, "len={len}");
         }
+    }
+    #[test]
+    fn control_clamps_bounds_and_pacer_tracks_updates_and_cancel() {
+        use super::{Control, Pacer};
+        use std::sync::Arc;
+        use std::time::Duration;
+        let low = Control::new(-5.0);
+        assert_eq!(f64::from_bits(low.cpu.load(super::Ordering::Relaxed)), 1.0);
+        let high = Control::new(200.0);
+        assert_eq!(
+            f64::from_bits(high.cpu.load(super::Ordering::Relaxed)),
+            100.0
+        );
+        let inf = Control::new(f64::INFINITY);
+        assert_eq!(f64::from_bits(inf.cpu.load(super::Ordering::Relaxed)), 50.0);
+        inf.set_cpu(f64::NAN);
+        assert_eq!(f64::from_bits(inf.cpu.load(super::Ordering::Relaxed)), 50.0);
+
+        let control = Arc::new(Control::new(100.0));
+        let mut pacer = Pacer::new(100.0, Some(control.clone()));
+        pacer.tick(Duration::from_millis(1)).unwrap();
+        assert_eq!(pacer.active, Duration::from_millis(1));
+        control.set_cpu(50.0);
+        pacer.tick(Duration::ZERO).unwrap();
+        assert_eq!(pacer.percent, 50.0);
+        assert_eq!(pacer.active, Duration::ZERO);
+        control.cancel();
+        assert!(pacer
+            .tick(Duration::from_millis(1))
+            .unwrap_err()
+            .to_string()
+            .contains("cancelled"));
     }
 }

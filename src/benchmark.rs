@@ -382,7 +382,7 @@ pub fn run(args: &[String]) -> Result<()> {
             };
             let opts = Options {
                 cpu,
-                cut: 0.35,
+                cut: crate::DEFAULT_CUT_THRESHOLD,
                 threads: 4,
                 control: Some(Arc::new(Control::new(cpu))),
                 start_frame: 0,

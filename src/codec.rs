@@ -594,6 +594,7 @@ impl Encoder {
                 if let Some(recon) = &j.recon {
                     for yy in 0..th {
                         let start = off + (meta.y + yy) * w + meta.x;
+                        // SAFETY: disjoint tile rectangle owned exclusively by this worker.
                         unsafe {
                             recon.copy(start, &j.frame[start..start + tw]);
                         }
@@ -658,7 +659,7 @@ impl Encoder {
                 }
                 if valid && sse * 5 <= n as u64 * 4 {
                     let cand_k = encode_tile_split(&candidate[..n], tw, th, &mut slot_ref.scratch);
-                    if slot_ref.scratch.len() <= slot_ref.bytes.len() {
+                    if slot_ref.scratch.len() < slot_ref.bytes.len() {
                         best_k = cand_k;
                         std::mem::swap(&mut slot_ref.bytes, &mut slot_ref.scratch);
                         accepted_recon[..n].copy_from_slice(&inverse[..n]);
@@ -676,10 +677,12 @@ impl Encoder {
                             row[xx] =
                                 (j.prev[start + xx] as i32 + accepted_recon[yy * tw + xx]) as u8;
                         }
+                        // SAFETY: disjoint tile rectangle owned exclusively by this worker.
                         unsafe {
                             recon.copy(start, &row[..tw]);
                         }
                     } else {
+                        // SAFETY: disjoint tile rectangle owned exclusively by this worker.
                         unsafe {
                             recon.copy(start, &j.frame[start..start + tw]);
                         }
@@ -819,5 +822,125 @@ mod tests {
             };
             let _ = decode_tile(&buf, k, &mut tile, (next() & 1) == 0);
         }
+    }
+    #[test]
+    fn split_tile_decode_round_trips_and_rejects_malformed() {
+        let (tw, th) = (16usize, 12usize);
+        let lw = tw.div_ceil(2);
+        let lh = th.div_ceil(2);
+        let mut encoded = Vec::new();
+        let mut decoded = vec![0i32; tw * th];
+
+        // Valid mixed LL + detail tile.
+        let mixed: Vec<i32> = (0..tw * th).map(|i| ((i * 37) % 29) as i32 - 14).collect();
+        let k_ll = encode_tile_split(&mixed, tw, th, &mut encoded);
+        assert_ne!(k_ll, 255);
+        assert_ne!(encoded[0], 255);
+        decode_tile_split(&encoded, k_ll, tw, th, &mut decoded).unwrap();
+        assert_eq!(decoded, mixed);
+
+        // Zero-detail shorthand (k_det = 255).
+        let mut ll_only = vec![0i32; tw * th];
+        for y in 0..lh {
+            for x in 0..lw {
+                ll_only[y * tw + x] = ((x + y) % 9) as i32 - 4;
+            }
+        }
+        ll_only[0] = 3;
+        let k_ll_only = encode_tile_split(&ll_only, tw, th, &mut encoded);
+        assert_ne!(k_ll_only, 255);
+        assert_eq!(encoded[0], 255);
+        decode_tile_split(&encoded, k_ll_only, tw, th, &mut decoded).unwrap();
+        assert_eq!(decoded, ll_only);
+
+        // All-zero shorthand (k_ll = 255, empty payload).
+        let zeros = vec![0i32; tw * th];
+        let k_zero = encode_tile_split(&zeros, tw, th, &mut encoded);
+        assert_eq!(k_zero, 255);
+        assert!(encoded.is_empty());
+        decoded.fill(7);
+        decode_tile_split(&encoded, 255, tw, th, &mut decoded).unwrap();
+        assert_eq!(decoded, zeros);
+
+        // Malformed and truncated inputs must fail cleanly.
+        assert!(decode_tile_split(&[0], 255, tw, th, &mut decoded).is_err());
+        assert!(decode_tile_split(&encoded, 13, tw, th, &mut decoded).is_err());
+        assert!(decode_tile_split(&[], 0, tw, th, &mut decoded).is_err());
+        assert!(decode_tile_split(&[13, 0xff], 0, tw, th, &mut decoded).is_err());
+
+        let k_mixed = encode_tile_split(&mixed, tw, th, &mut encoded);
+        let mut truncated = encoded.clone();
+        truncated.pop();
+        assert!(decode_tile_split(&truncated, k_mixed, tw, th, &mut decoded).is_err());
+        let mut extra = encoded.clone();
+        extra.push(0);
+        assert!(decode_tile_split(&extra, k_mixed, tw, th, &mut decoded).is_err());
+
+        // Nonzero trailing pad bit in an LL-only stream must be rejected.
+        let mut pad_ll = vec![0i32; 4 * 4];
+        pad_ll[0] = 1; // 4 LL zeros/small values: 1 -> zigzag 2 -> bits "001", rest "111" => 6 bits (2 pad bits)
+        let k_pad = encode_tile_split(&pad_ll, 4, 4, &mut encoded);
+        let mut small = vec![0i32; 16];
+        decode_tile_split(&encoded, k_pad, 4, 4, &mut small).unwrap();
+        *encoded.last_mut().unwrap() |= 1;
+        assert!(decode_tile_split(&encoded, k_pad, 4, 4, &mut small).is_err());
+    }
+    #[test]
+    fn near_lossless_rejects_zero_byte_tie() {
+        use crate::Control;
+        use std::sync::Arc;
+        let v = Video {
+            width: 64,
+            height: 64,
+            fps_num: 30,
+            fps_den: 1,
+            chroma: "420jpeg".into(),
+        };
+        let n = 64 * 64;
+        let mut orig = [0i32; 64 * 64];
+        let mut cand = [0i32; 64 * 64];
+        let mut loss_bytes = Vec::new();
+        let mut cand_bytes = Vec::new();
+        // Build a sparse detail tile with k_det = 0 where keeping an exact multiple of 8 prevents
+        // k_det = 255 shorthand; rounding a single detail coeff 1 -> 0 saves only 2 bits inside an
+        // already-padded final byte, producing an exact byte-length tie against lossless.
+        let mut found = false;
+        for extra_ll in 0..8i32 {
+            orig.fill(0);
+            orig[0] = extra_ll;
+            orig[40 * 64 + 40] = 1;
+            orig[40 * 64 + 41] = 8;
+            let _ = encode_tile_split(&orig, 64, 64, &mut loss_bytes);
+            cand.copy_from_slice(&orig);
+            cand[40 * 64 + 40] = 0;
+            let _ = encode_tile_split(&cand, 64, 64, &mut cand_bytes);
+            if cand_bytes.len() == loss_bytes.len() {
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "failed to construct zero-byte tie fixture");
+
+        // Verify the inverse-transformed tile stays within 0..=255 around mid-grey 128.
+        let mut spatial = orig;
+        transform(&mut spatial, 64, 64, true);
+        let size = v.size().unwrap();
+        let prev = vec![128u8; size];
+        let mut frame = vec![128u8; size];
+        for i in 0..n {
+            let px = 128 + spatial[i];
+            assert!((0..=255).contains(&px));
+            frame[i] = px as u8;
+        }
+        let mut recon = vec![0u8; size];
+        let mut enc = Encoder::new(&v);
+        let mut pool = TilePool::new(1, Arc::new(Control::new(100.0)));
+        assert!(enc
+            .encode(&frame, &prev, None, None, true, Some(&mut recon), &mut pool)
+            .unwrap());
+        assert_eq!(
+            recon, frame,
+            "zero-byte tie must retain exact lossless samples"
+        );
     }
 }

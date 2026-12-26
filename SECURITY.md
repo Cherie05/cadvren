@@ -8,7 +8,8 @@ Only the latest release (`0.1.0`) on the main branch receives security fixes.
 
 Please **do not** open a public issue for security vulnerabilities.
 
-Once this repository is published on GitHub, report vulnerabilities through GitHub's private vulnerability reporting (**Security → Advisories → Report a vulnerability**).
+Report vulnerabilities privately through GitHub Security Advisories at:
+https://github.com/Cherie05/cadvren/security/advisories/new
 
 Include:
 - Affected command or module (e.g., CVR decoder, FFmpeg subprocess handling, Studio UI)

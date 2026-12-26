@@ -223,7 +223,7 @@ fn running_job_can_be_cancelled() {
         &input,
         &output,
         100.0,
-        0.35,
+        0.15,
         1,
         Some(control.clone()),
         &mut |_| control.cancel(),
@@ -809,4 +809,100 @@ fn play_rejects_non_file_urls_and_flags() {
             "unexpected stderr for {bad}: {err}"
         );
     }
+}
+
+#[test]
+fn default_cut_threshold_holds_mid_contrast_cut_and_tracks_motion() {
+    let f = Fixture::new();
+    let input = f.path("cut_test.y4m");
+    let output = f.path("cut_out.y4m");
+    let (w, h) = (64usize, 64usize);
+    let y_len = w * h;
+    let frame_len = y_len * 3 / 2;
+    let make_frame = |bg: u8, box_x: usize, box_val: u8| {
+        let mut buf = vec![128u8; frame_len];
+        buf[..y_len].fill(bg);
+        for y in 20..44 {
+            for x in box_x..box_x + 12 {
+                buf[y * w + x] = box_val;
+            }
+        }
+        buf
+    };
+    // Frame 0 -> 1: moving box on same background (small luma MAD ~0.04 < 0.15).
+    // Frame 1 -> 2: mid-contrast hard cut (luma MAD ~0.20 >= 0.15, < 0.35).
+    // Frame 2 -> 3: small motion after the cut.
+    let f0 = make_frame(30, 8, 220);
+    let f1 = make_frame(30, 14, 220);
+    let f2 = make_frame(82, 24, 180);
+    let f3 = make_frame(82, 30, 180);
+    let mut data = b"YUV4MPEG2 W64 H64 F30:1 Ip A0:0 C420jpeg\n".to_vec();
+    for fr in [&f0, &f1, &f2, &f3] {
+        data.extend_from_slice(b"FRAME\n");
+        data.extend_from_slice(fr);
+    }
+    fs::write(&input, data).unwrap();
+    let r = f.run(&["interpolate", &input, &output, "--preset", "turbo"]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert!(
+        String::from_utf8_lossy(&r.stderr).contains("detected 1 scene cuts"),
+        "expected exactly 1 scene cut, stderr={}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    let out = fs::read(&output).unwrap();
+    let header_end = out.iter().position(|&b| b == b'\n').unwrap() + 1;
+    let stride = 6 + frame_len;
+    let get = |i: usize| &out[header_end + i * stride + 6..header_end + (i + 1) * stride];
+    // Output frames: 0=f0, 1=mid(f0,f1), 2=f1, 3=mid(f1,f2)=HOLD(f1), 4=f2, 5=mid(f2,f3), 6=f3, 7=f3.
+    assert_eq!(get(3), get(2), "mid-contrast cut must hold pre-cut frame");
+    assert_ne!(get(1), get(0), "normal motion must not trigger cut hold");
+}
+
+#[test]
+fn decode_reports_lossless_vs_near_lossless_mode() {
+    let f = Fixture::new();
+    let input = f.path("src.y4m");
+    let lossless = f.path("lossless.cvr");
+    let near = f.path("near.cvr");
+    let out_l = f.path("out_l.y4m");
+    let out_n = f.path("out_n.y4m");
+    let (w, h) = (64usize, 64usize);
+    let n = w * h * 3 / 2;
+    let mut data = b"YUV4MPEG2 W64 H64 F30:1 Ip A0:0 C420jpeg\n".to_vec();
+    for t in 0..4u8 {
+        data.extend_from_slice(b"FRAME\n");
+        for i in 0..n {
+            data.push(((i + t as usize * 7) % 256) as u8);
+        }
+    }
+    fs::write(&input, data).unwrap();
+    assert!(f
+        .run(&["encode", &input, &lossless, "--preset", "turbo"])
+        .status
+        .success());
+    assert!(f
+        .run(&[
+            "encode",
+            &input,
+            &near,
+            "--near-lossless",
+            "--preset",
+            "turbo"
+        ])
+        .status
+        .success());
+    let dec_l = f.run(&["decode", &lossless, &out_l, "--preset", "turbo"]);
+    assert!(dec_l.status.success());
+    assert!(
+        String::from_utf8_lossy(&dec_l.stderr).contains("Decoded 4 lossless frames."),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&dec_l.stderr)
+    );
+    let dec_n = f.run(&["decode", &near, &out_n, "--preset", "turbo"]);
+    assert!(dec_n.status.success());
+    assert!(
+        String::from_utf8_lossy(&dec_n.stderr).contains("Decoded 4 near-lossless frames."),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&dec_n.stderr)
+    );
 }

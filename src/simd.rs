@@ -16,6 +16,8 @@ pub fn sad(a: &[u8], b: &[u8]) -> u64 {
 fn scalar(a: &[u8], b: &[u8]) -> u64 {
     a.iter().zip(b).map(|(&x, &y)| x.abs_diff(y) as u64).sum()
 }
+/// # Safety
+/// Caller must ensure AVX2 is supported and `a.len() == b.len()`.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn avx2(a: &[u8], b: &[u8]) -> u64 {
@@ -35,6 +37,8 @@ unsafe fn avx2(a: &[u8], b: &[u8]) -> u64 {
     }
     lanes.iter().sum::<u64>() + scalar(&a[chunks * 32..], &b[chunks * 32..])
 }
+/// # Safety
+/// Caller must ensure NEON is supported and `a.len() == b.len()`.
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 unsafe fn neon(a: &[u8], b: &[u8]) -> u64 {
@@ -74,16 +78,15 @@ pub fn cubic_quarters(
 ) {
     assert_eq!(minus.len(), plus.len());
     assert!(x + minus.len() <= row.len());
+    #[cfg(target_arch = "x86_64")]
+    let use_avx2 = !scalar_only && std::arch::is_x86_feature_detected!("avx2");
+    #[cfg(target_arch = "aarch64")]
+    let use_neon = !scalar_only && std::arch::is_aarch64_feature_detected!("neon");
     let mut i = 0;
     while i < minus.len() {
         let xx = x + i;
         #[cfg(target_arch = "x86_64")]
-        if !scalar_only
-            && std::arch::is_x86_feature_detected!("avx2")
-            && xx >= 2
-            && xx + 10 <= row.len()
-            && i + 8 <= minus.len()
-        {
+        if use_avx2 && xx >= 2 && xx + 10 <= row.len() && i + 8 <= minus.len() {
             // SAFETY: checked source load range, feature and output capacity.
             unsafe {
                 cubic_avx2(
@@ -96,12 +99,7 @@ pub fn cubic_quarters(
             continue;
         }
         #[cfg(target_arch = "aarch64")]
-        if !scalar_only
-            && std::arch::is_aarch64_feature_detected!("neon")
-            && xx >= 2
-            && xx + 10 <= row.len()
-            && i + 4 <= minus.len()
-        {
+        if use_neon && xx >= 2 && xx + 10 <= row.len() && i + 4 <= minus.len() {
             // SAFETY: checked source load range, feature and output capacity.
             unsafe {
                 cubic_neon(
@@ -121,6 +119,8 @@ pub fn cubic_quarters(
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = scalar_only;
 }
+/// # Safety
+/// Caller must ensure AVX2 is supported, `src - 2 .. src + 10` is readable, and `minus`/`plus` hold 8 `i32`s.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn cubic_avx2(src: *const u8, minus: *mut i32, plus: *mut i32) {
@@ -146,6 +146,8 @@ unsafe fn cubic_avx2(src: *const u8, minus: *mut i32, plus: *mut i32) {
         _mm256_storeu_si256(plus.cast(), right);
     }
 }
+/// # Safety
+/// Caller must ensure NEON is supported, `src - 2 .. src + 10` is readable, and `minus`/`plus` hold 4 `i32`s.
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 unsafe fn cubic_neon(src: *const u8, minus: *mut i32, plus: *mut i32) {
@@ -172,7 +174,8 @@ unsafe fn cubic_neon(src: *const u8, minus: *mut i32, plus: *mut i32) {
         vst1q_s32(plus, right);
     }
 }
-/// Caller exclusively owns dst[0..src.len()]. Returns whether streaming stores were used.
+/// # Safety
+/// Caller exclusively owns `dst[0..src.len()]`. Returns whether streaming stores were used.
 pub unsafe fn store_row(dst: *mut u8, src: &[u8]) -> bool {
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("avx2")
@@ -202,6 +205,8 @@ pub unsafe fn store_row(dst: *mut u8, src: &[u8]) -> bool {
     }
     false
 }
+/// # Safety
+/// Caller must ensure AVX2 is supported and `dst` is 32-byte aligned for `src.len()` writable bytes.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn stream_avx2(dst: *mut u8, src: &[u8]) {
@@ -216,6 +221,8 @@ unsafe fn stream_avx2(dst: *mut u8, src: &[u8]) {
         }
     }
 }
+/// # Safety
+/// Caller must ensure NEON is supported and `dst` is 16-byte aligned for `src.len()` writable bytes.
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 unsafe fn stream_neon(dst: *mut u8, src: &[u8]) {
@@ -244,14 +251,18 @@ pub fn store_fence() {
 
 /// Reversible 5/3 prediction: packed high-pass coefficients from interleaved samples.
 pub fn lifting_predict(line: &[i32], high: &mut [i32], inverse: bool, scalar_only: bool) {
+    #[cfg(target_arch = "x86_64")]
+    let use_avx2 = !scalar_only && std::arch::is_x86_feature_detected!("avx2");
+    #[cfg(target_arch = "aarch64")]
+    let use_neon = !scalar_only && std::arch::is_aarch64_feature_detected!("neon");
     let mut i = 0;
     while i < high.len() {
         #[cfg(target_arch = "x86_64")]
-        if !scalar_only
-            && std::arch::is_x86_feature_detected!("avx2")
+        if use_avx2
             && i + 8 <= high.len()
             && ((!inverse && 2 * i + 16 < line.len()) || (inverse && i + 8 < line.len()))
         {
+            // SAFETY: AVX2 verified above; bounds ensure all gather/load/store indices are in range.
             unsafe {
                 lifting_predict_avx2(line.as_ptr(), high.as_mut_ptr(), i, inverse);
             }
@@ -259,11 +270,11 @@ pub fn lifting_predict(line: &[i32], high: &mut [i32], inverse: bool, scalar_onl
             continue;
         }
         #[cfg(target_arch = "aarch64")]
-        if !scalar_only
-            && std::arch::is_aarch64_feature_detected!("neon")
+        if use_neon
             && i + 4 <= high.len()
             && ((!inverse && 2 * i + 10 <= line.len()) || (inverse && i + 4 < line.len()))
         {
+            // SAFETY: NEON verified above; bounds ensure all load/store indices are in range.
             unsafe {
                 lifting_predict_neon(line.as_ptr(), high.as_mut_ptr(), i, inverse);
             }
@@ -289,15 +300,15 @@ pub fn lifting_update(
     inverse: bool,
     scalar_only: bool,
 ) {
+    #[cfg(target_arch = "x86_64")]
+    let use_avx2 = !scalar_only && std::arch::is_x86_feature_detected!("avx2");
+    #[cfg(target_arch = "aarch64")]
+    let use_neon = !scalar_only && std::arch::is_aarch64_feature_detected!("neon");
     let mut i = 0;
     while i < low.len() {
         #[cfg(target_arch = "x86_64")]
-        if !scalar_only
-            && std::arch::is_x86_feature_detected!("avx2")
-            && i >= 1
-            && i + 8 <= high.len()
-            && (inverse || 2 * i + 16 <= line.len())
-        {
+        if use_avx2 && i >= 1 && i + 8 <= high.len() && (inverse || 2 * i + 16 <= line.len()) {
+            // SAFETY: AVX2 verified above; bounds ensure `i - 1..i + 8` in `high` and line loads are in range.
             unsafe {
                 lifting_update_avx2(line.as_ptr(), high.as_ptr(), low.as_mut_ptr(), i, inverse);
             }
@@ -305,12 +316,8 @@ pub fn lifting_update(
             continue;
         }
         #[cfg(target_arch = "aarch64")]
-        if !scalar_only
-            && std::arch::is_aarch64_feature_detected!("neon")
-            && i >= 1
-            && i + 4 <= high.len()
-            && (inverse || 2 * i + 8 <= line.len())
-        {
+        if use_neon && i >= 1 && i + 4 <= high.len() && (inverse || 2 * i + 8 <= line.len()) {
+            // SAFETY: NEON verified above; bounds ensure `i - 1..i + 4` in `high` and line loads are in range.
             unsafe {
                 lifting_update_neon(line.as_ptr(), high.as_ptr(), low.as_mut_ptr(), i, inverse);
             }
@@ -328,10 +335,13 @@ pub fn lifting_update(
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = scalar_only;
 }
+/// # Safety
+/// Caller must ensure AVX2 support and valid element bounds for `line` and `high[i..i+8]`.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn lifting_predict_avx2(line: *const i32, high: *mut i32, i: usize, inverse: bool) {
     use std::arch::x86_64::*;
+    // SAFETY: caller validated all input/output pointer ranges and AVX2 availability.
     unsafe {
         let (a, b, v) = if inverse {
             (
@@ -357,6 +367,8 @@ unsafe fn lifting_predict_avx2(line: *const i32, high: *mut i32, i: usize, inver
         _mm256_storeu_si256(high.add(i).cast(), out);
     }
 }
+/// # Safety
+/// Caller must ensure AVX2 support and valid element bounds for `line`, `high[i-1..i+8]`, and `low[i..i+8]`.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn lifting_update_avx2(
@@ -367,6 +379,7 @@ unsafe fn lifting_update_avx2(
     inverse: bool,
 ) {
     use std::arch::x86_64::*;
+    // SAFETY: caller validated all input/output pointer ranges and AVX2 availability.
     unsafe {
         let a = _mm256_loadu_si256(high.add(i - 1).cast());
         let b = _mm256_loadu_si256(high.add(i).cast());
@@ -390,10 +403,13 @@ unsafe fn lifting_update_avx2(
         _mm256_storeu_si256(low.add(i).cast(), out);
     }
 }
+/// # Safety
+/// Caller must ensure NEON support and valid element bounds for `line` and `high[i..i+4]`.
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 unsafe fn lifting_predict_neon(line: *const i32, high: *mut i32, i: usize, inverse: bool) {
     use std::arch::aarch64::*;
+    // SAFETY: caller validated all input/output pointer ranges and NEON availability.
     unsafe {
         let (a, b, v) = if inverse {
             (
@@ -415,6 +431,8 @@ unsafe fn lifting_predict_neon(line: *const i32, high: *mut i32, i: usize, inver
         vst1q_s32(high.add(i), out);
     }
 }
+/// # Safety
+/// Caller must ensure NEON support and valid element bounds for `line`, `high[i-1..i+4]`, and `low[i..i+4]`.
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 unsafe fn lifting_update_neon(
@@ -425,6 +443,7 @@ unsafe fn lifting_update_neon(
     inverse: bool,
 ) {
     use std::arch::aarch64::*;
+    // SAFETY: caller validated all input/output pointer ranges and NEON availability.
     unsafe {
         let delta = vshrq_n_s32::<2>(vaddq_s32(
             vaddq_s32(vld1q_s32(high.add(i - 1)), vld1q_s32(high.add(i))),
@@ -485,10 +504,12 @@ pub fn differences(a: &[u8], b: &[u8]) -> (u64, u8) {
     assert_eq!(a.len(), b.len());
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: AVX2 checked at runtime and both slices have equal length.
         return unsafe { differences_avx2(a, b) };
     }
     #[cfg(target_arch = "aarch64")]
     if std::arch::is_aarch64_feature_detected!("neon") {
+        // SAFETY: NEON checked at runtime and both slices have equal length.
         return unsafe { differences_neon(a, b) };
     }
     let mut sum = 0;
@@ -500,10 +521,13 @@ pub fn differences(a: &[u8], b: &[u8]) -> (u64, u8) {
     }
     (sum, maximum)
 }
+/// # Safety
+/// Caller must ensure AVX2 is supported and `a.len() == b.len()`.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn differences_avx2(a: &[u8], b: &[u8]) -> (u64, u8) {
     use std::arch::x86_64::*;
+    // SAFETY: chunk loads stay within `a`/`b` and `lanes` holds 32 writable bytes.
     unsafe {
         let mut m = _mm256_setzero_si256();
         let mut sums = _mm256_setzero_si256();
@@ -534,10 +558,13 @@ unsafe fn differences_avx2(a: &[u8], b: &[u8]) -> (u64, u8) {
         (sum, maximum)
     }
 }
+/// # Safety
+/// Caller must ensure NEON is supported and `a.len() == b.len()`.
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 unsafe fn differences_neon(a: &[u8], b: &[u8]) -> (u64, u8) {
     use std::arch::aarch64::*;
+    // SAFETY: chunk loads stay within `a`/`b` and NEON is enabled.
     unsafe {
         let mut m = vdupq_n_u8(0);
         let mut sum = 0u64;
@@ -580,10 +607,15 @@ pub fn blend_bilinear(
             && b1.len() > out.len()
     );
     assert!(ax < 256 && ay < 256 && bx < 256 && by < 256);
+    #[cfg(target_arch = "x86_64")]
+    let use_avx2 = !scalar_only && std::arch::is_x86_feature_detected!("avx2");
+    #[cfg(target_arch = "aarch64")]
+    let use_neon = !scalar_only && std::arch::is_aarch64_feature_detected!("neon");
     let mut i = 0;
     while i < out.len() {
         #[cfg(target_arch = "x86_64")]
-        if !scalar_only && std::arch::is_x86_feature_detected!("avx2") && i + 16 <= out.len() {
+        if use_avx2 && i + 16 <= out.len() {
+            // SAFETY: AVX2 verified above; input slices exceed `out.len()` so `+1` neighbor loads are valid.
             unsafe {
                 let a = bilinear_avx2(a0.as_ptr().add(i), a1.as_ptr().add(i), ax, ay);
                 let b = bilinear_avx2(b0.as_ptr().add(i), b1.as_ptr().add(i), bx, by);
@@ -594,7 +626,8 @@ pub fn blend_bilinear(
             continue;
         }
         #[cfg(target_arch = "aarch64")]
-        if !scalar_only && std::arch::is_aarch64_feature_detected!("neon") && i + 8 <= out.len() {
+        if use_neon && i + 8 <= out.len() {
+            // SAFETY: NEON verified above; input slices exceed `out.len()` so `+1` neighbor loads are valid.
             unsafe {
                 let a = bilinear_neon(a0.as_ptr().add(i), a1.as_ptr().add(i), ax, ay);
                 let b = bilinear_neon(b0.as_ptr().add(i), b1.as_ptr().add(i), bx, by);
@@ -615,6 +648,8 @@ pub fn blend_bilinear(
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = scalar_only;
 }
+/// # Safety
+/// Caller must ensure AVX2 support, `x < 256`, `y < 256`, and 17 readable bytes at `r0` and `r1`.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn bilinear_avx2(
@@ -624,6 +659,7 @@ unsafe fn bilinear_avx2(
     y: u16,
 ) -> std::arch::x86_64::__m128i {
     use std::arch::x86_64::*;
+    // SAFETY: caller guarantees 17 readable bytes per row and AVX2 availability.
     unsafe {
         let mix = |a, b, f: u16| {
             _mm256_srli_epi16::<8>(_mm256_add_epi16(
@@ -644,6 +680,8 @@ unsafe fn bilinear_avx2(
         )
     }
 }
+/// # Safety
+/// Caller must ensure NEON support, `x < 256`, `y < 256`, and 9 readable bytes at `r0` and `r1`.
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 unsafe fn bilinear_neon(
@@ -653,6 +691,7 @@ unsafe fn bilinear_neon(
     y: u16,
 ) -> std::arch::aarch64::uint8x8_t {
     use std::arch::aarch64::*;
+    // SAFETY: caller guarantees 9 readable bytes per row and NEON availability.
     unsafe {
         let mix = |a, b, f: u16| {
             vshrq_n_u16::<8>(vaddq_u16(
@@ -711,6 +750,8 @@ pub fn avg_u8(a: &[u8], b: &[u8], out: &mut [u8], scalar_only: bool) {
         i += 1;
     }
 }
+/// # Safety
+/// Caller must ensure AVX2 support and 32 readable/writable bytes at `a`, `b`, and `out`.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn avg_avx2(a: *const u8, b: *const u8, out: *mut u8) {
@@ -722,6 +763,8 @@ unsafe fn avg_avx2(a: *const u8, b: *const u8, out: *mut u8) {
         _mm256_storeu_si256(out.cast(), _mm256_avg_epu8(x, y));
     }
 }
+/// # Safety
+/// Caller must ensure NEON support and 16 readable/writable bytes at `a`, `b`, and `out`.
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 unsafe fn avg_neon(a: *const u8, b: *const u8, out: *mut u8) {
@@ -743,10 +786,14 @@ pub fn sample_bilinear_single(
 ) {
     assert!(r0.len() > out.len() && r1.len() > out.len());
     assert!(fx < 256 && fy < 256);
+    #[cfg(target_arch = "x86_64")]
+    let use_avx2 = !scalar_only && std::arch::is_x86_feature_detected!("avx2");
+    #[cfg(target_arch = "aarch64")]
+    let use_neon = !scalar_only && std::arch::is_aarch64_feature_detected!("neon");
     let mut i = 0;
     while i < out.len() {
         #[cfg(target_arch = "x86_64")]
-        if !scalar_only && std::arch::is_x86_feature_detected!("avx2") && i + 16 <= out.len() {
+        if use_avx2 && i + 16 <= out.len() {
             // SAFETY: checked length, AVX2 feature, and +1 horizontal neighbor.
             unsafe {
                 let v = bilinear_avx2(r0.as_ptr().add(i), r1.as_ptr().add(i), fx, fy);
@@ -756,7 +803,7 @@ pub fn sample_bilinear_single(
             continue;
         }
         #[cfg(target_arch = "aarch64")]
-        if !scalar_only && std::arch::is_aarch64_feature_detected!("neon") && i + 8 <= out.len() {
+        if use_neon && i + 8 <= out.len() {
             // SAFETY: checked length, NEON feature, and +1 horizontal neighbor.
             unsafe {
                 let v = bilinear_neon(r0.as_ptr().add(i), r1.as_ptr().add(i), fx, fy);
