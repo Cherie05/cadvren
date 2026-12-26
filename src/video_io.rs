@@ -3,8 +3,46 @@ use crate::{bounded_line, parse_header, Preset, Result, Video};
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::OnceLock;
+use std::thread::JoinHandle;
+
+const MAX_STDERR_TAIL: usize = 4096;
+
+struct StderrTail(JoinHandle<Vec<u8>>);
+impl StderrTail {
+    fn spawn(stderr: Option<ChildStderr>) -> Option<Self> {
+        let mut stderr = stderr?;
+        Some(Self(std::thread::spawn(move || {
+            let mut tail = Vec::with_capacity(MAX_STDERR_TAIL);
+            let mut buf = [0u8; 1024];
+            loop {
+                match stderr.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        let chunk = &buf[..n];
+                        if chunk.len() >= MAX_STDERR_TAIL {
+                            tail.clear();
+                            tail.extend_from_slice(&chunk[chunk.len() - MAX_STDERR_TAIL..]);
+                        } else {
+                            let overflow =
+                                (tail.len() + chunk.len()).saturating_sub(MAX_STDERR_TAIL);
+                            if overflow > 0 {
+                                tail.drain(..overflow);
+                            }
+                            tail.extend_from_slice(chunk);
+                        }
+                    }
+                }
+            }
+            tail
+        })))
+    }
+    fn finish(self) -> String {
+        let bytes = self.0.join().unwrap_or_default();
+        String::from_utf8_lossy(&bytes).trim().to_string()
+    }
+}
 
 pub fn encoder() -> &'static str {
     static ENCODER: OnceLock<&'static str> = OnceLock::new();
@@ -31,13 +69,30 @@ fn is_y4m(path: &str) -> bool {
         .extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("y4m"))
 }
-struct ManagedChild(Option<Child>);
+struct ManagedChild {
+    child: Option<Child>,
+    stderr: Option<StderrTail>,
+}
 impl ManagedChild {
+    fn new(mut child: Option<Child>) -> Self {
+        let stderr = child
+            .as_mut()
+            .and_then(|c| StderrTail::spawn(c.stderr.take()));
+        Self { child, stderr }
+    }
     fn wait(&mut self) -> Result<()> {
-        if let Some(mut child) = self.0.take() {
+        if let Some(mut child) = self.child.take() {
             let status = child.wait()?;
+            let tail = self
+                .stderr
+                .take()
+                .map(StderrTail::finish)
+                .unwrap_or_default();
             if !status.success() {
-                return Err(format!("FFmpeg exited with {status}").into());
+                if tail.is_empty() {
+                    return Err(format!("FFmpeg exited with {status}").into());
+                }
+                return Err(format!("FFmpeg exited with {status}: {tail}").into());
             }
         }
         Ok(())
@@ -45,9 +100,12 @@ impl ManagedChild {
 }
 impl Drop for ManagedChild {
     fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
+        if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
+        }
+        if let Some(stderr) = self.stderr.take() {
+            let _ = stderr.finish();
         }
     }
 }
@@ -84,12 +142,13 @@ impl VideoReader {
                     "pipe:1",
                 ])
                 .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
                 .spawn()
                 .map_err(|e| format!("cannot start FFmpeg to read {path}: {e}"))?;
             let stdout = child.stdout.take().ok_or("FFmpeg stdout unavailable")?;
             (Box::new(stdout), Some(child))
         };
-        let mut managed = ManagedChild(child);
+        let mut managed = ManagedChild::new(child);
         let mut reader = BufReader::new(source);
         let header = match bounded_line(&mut reader)? {
             Some(header) => header,
@@ -255,6 +314,7 @@ impl VideoWriter {
             let mut child = command
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
+                .stderr(Stdio::piped())
                 .spawn()
                 .map_err(|e| format!("cannot start FFmpeg to write {path}: {e}"))?;
             let stdin = child.stdin.take().ok_or("FFmpeg stdin unavailable")?;
@@ -264,7 +324,7 @@ impl VideoWriter {
         writer.write_all(video.header().as_bytes())?;
         Ok(Self {
             writer: Some(writer),
-            child: ManagedChild(child),
+            child: ManagedChild::new(child),
         })
     }
     pub fn frame(&mut self, frame: &[u8]) -> Result<()> {

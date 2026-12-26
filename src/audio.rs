@@ -5,8 +5,14 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
     path::PathBuf,
     process::Command,
+    sync::atomic::{AtomicU64, Ordering},
 };
 const MAGIC: &[u8; 8] = b"CVRAUD04";
+const MAX_TEMP_ATTEMPTS: u32 = 64;
+static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+pub(crate) fn temp_id() -> u64 {
+    NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed)
+}
 pub struct Temporary {
     pub path: PathBuf,
 }
@@ -21,11 +27,6 @@ impl Temporary {
         if !suffix.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return Err("invalid temporary suffix".into());
         }
-        let n = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("cadvren-audio-{}-{n}.{suffix}", std::process::id()));
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -33,8 +34,20 @@ impl Temporary {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let file = options.open(&path)?;
-        Ok((Self { path }, file))
+        let pid = std::process::id();
+        for _ in 0..MAX_TEMP_ATTEMPTS {
+            let n = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos();
+            let seq = temp_id();
+            let path = std::env::temp_dir().join(format!("cadvren-audio-{pid}-{n}-{seq}.{suffix}"));
+            match options.open(&path) {
+                Ok(file) => return Ok((Self { path }, file)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err("could not allocate unique temporary file".into())
     }
     pub fn name(&self) -> Result<&str> {
         self.path

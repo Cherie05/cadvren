@@ -104,7 +104,7 @@ pub fn measure(
     low_writer.finish()?;
     let opts = Options {
         cpu: 100.0,
-        cut: 0.35,
+        cut: crate::DEFAULT_CUT_THRESHOLD,
         threads: 4,
         control: None,
         start_frame: 0,

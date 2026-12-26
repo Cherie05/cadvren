@@ -176,30 +176,38 @@ impl Governor {
     fn begin(&mut self) {
         self.batch = Instant::now();
     }
+    fn plan(&self, active: f64, duty: f64) -> (f64, f64) {
+        let effective = if self.jitter { duty.min(0.25) } else { duty };
+        let desired = active * (1.0 / effective - 1.0);
+        let request = (desired + self.correction).clamp(0.0, 0.25);
+        (desired, request)
+    }
+    fn record(&mut self, desired: f64, actual: f64, request: f64) {
+        let error = desired - actual;
+        self.integral = (self.integral + error).clamp(-0.01, 0.01);
+        self.correction = 0.3 * error + 0.1 * self.integral;
+        self.jitter = actual - request > 0.05;
+        self.batch = Instant::now();
+    }
     fn checkpoint(&mut self, control: &Control) {
         let active = self.batch.elapsed().as_secs_f64();
         if active < 0.002 {
             return;
         }
         let duty = f64::from_bits(control.cpu.load(Ordering::Relaxed)) / 100.0;
-        let duty = if self.jitter { duty.min(0.25) } else { duty };
-        let desired = active * (1.0 / duty - 1.0);
-        let request = (desired + self.correction).clamp(0.0, 0.25);
+        let effective = if self.jitter { duty.min(0.25) } else { duty };
+        let (desired, request) = self.plan(active, duty);
         let start = Instant::now();
         while start.elapsed().as_secs_f64() < request && !control.is_cancelled() {
             std::thread::sleep(Duration::from_secs_f64(
                 (request - start.elapsed().as_secs_f64()).clamp(0.0, 0.002),
             ));
-            if f64::from_bits(control.cpu.load(Ordering::Relaxed)) / 100.0 > duty {
+            if f64::from_bits(control.cpu.load(Ordering::Relaxed)) / 100.0 > effective {
                 break;
             }
         }
         let actual = start.elapsed().as_secs_f64();
-        let error = desired - actual;
-        self.integral = (self.integral + error).clamp(-0.01, 0.01);
-        self.correction = 0.3 * error + 0.1 * self.integral;
-        self.jitter = actual - request > 0.05;
-        self.batch = Instant::now();
+        self.record(desired, actual, request);
     }
 }
 
@@ -219,13 +227,22 @@ impl<'a> Output<'a> {
             _borrow: std::marker::PhantomData,
         }
     }
+    /// # Safety
+    /// Caller must own the disjoint destination range `[index..index + source.len()]`.
     pub unsafe fn row(&self, index: usize, source: &[u8]) -> bool {
-        assert!(index + source.len() <= self.len);
+        assert!(index
+            .checked_add(source.len())
+            .is_some_and(|end| end <= self.len));
         // SAFETY: caller owns a disjoint destination row within the output slice.
         unsafe { crate::simd::store_row(self.pointer.add(index), source) }
     }
+    /// # Safety
+    /// Caller must own the disjoint destination range `[index..index + source.len()]`.
     pub unsafe fn copy(&self, index: usize, source: &[u8]) {
-        assert!(index + source.len() <= self.len);
+        assert!(index
+            .checked_add(source.len())
+            .is_some_and(|end| end <= self.len));
+        // SAFETY: bounds checked above and caller guarantees nonoverlapping ownership.
         unsafe {
             std::ptr::copy_nonoverlapping(source.as_ptr(), self.pointer.add(index), source.len());
         }
@@ -246,5 +263,32 @@ mod tests {
             );
             assert_eq!(pool.run(&(), 17, |_, _| 1).unwrap(), 17);
         }
+    }
+    #[test]
+    fn governor_duty_plan_and_jitter_backoff_stay_bounded() {
+        let mut g = Governor::new();
+        let (desired, request) = g.plan(0.002, 1.0);
+        assert_eq!(desired, 0.0);
+        assert_eq!(request, 0.0);
+
+        let (desired, request) = g.plan(0.002, 0.5);
+        assert!((desired - 0.002).abs() < 1e-12);
+        assert!((request - 0.002).abs() < 1e-12);
+
+        // Extreme low duty is clamped to the 250 ms sleep cap.
+        let (_, request) = g.plan(0.010, 0.01);
+        assert_eq!(request, 0.25);
+
+        // Scheduling jitter > 50 ms activates backoff capping duty at 25% and clamps integral.
+        g.record(0.002, 0.062, 0.002);
+        assert!(g.jitter);
+        assert_eq!(g.integral, -0.01);
+        let (backed_off, _) = g.plan(0.002, 1.0);
+        assert!((backed_off - 0.006).abs() < 1e-12);
+
+        // Recovering without jitter clears backoff and clamps positive integral.
+        g.record(0.2, 0.0, 0.2);
+        assert!(!g.jitter);
+        assert_eq!(g.integral, 0.01);
     }
 }

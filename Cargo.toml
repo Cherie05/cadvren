@@ -6,12 +6,14 @@ rust-version = "1.88"
 description = "An offline, bounded-memory CPU video processing engine and desktop app"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Cherie05/cadvren"
+homepage = "https://github.com/Cherie05/cadvren"
 readme = "README.md"
 keywords = ["video", "upscaling", "interpolation", "codec", "cli"]
 categories = ["multimedia::video", "command-line-utilities"]
 exclude = [
     "/docs/verification/*",
     "/examples/*",
+    "/dist/*",
     "/THIRD_PARTY_NOTICES.md",
     "/.github/*",
 ]

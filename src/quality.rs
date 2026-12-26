@@ -59,19 +59,30 @@ pub fn run(args: &[String]) -> Result<()> {
     if !(1..=60).contains(&frames) {
         return Err("quality comparison supports 1..60 frames".into());
     }
-    let id = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
-        .as_nanos();
-    let workspace = Workspace(
-        std::env::temp_dir().join(format!("cadvren-quality-{}-{id}", std::process::id())),
-    );
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder.create(&workspace.0)?;
+    let pid = std::process::id();
+    let mut workspace = None;
+    for _ in 0..64 {
+        let id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let seq = crate::audio::temp_id();
+        let dir = std::env::temp_dir().join(format!("cadvren-quality-{pid}-{id}-{seq}"));
+        match builder.create(&dir) {
+            Ok(()) => {
+                workspace = Some(Workspace(dir));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let workspace = workspace.ok_or("could not allocate unique quality workspace")?;
     let files: Vec<_> = [
         "reference.y4m",
         "low.y4m",
@@ -116,7 +127,7 @@ pub fn run(args: &[String]) -> Result<()> {
         &files[2],
         Options {
             cpu: 100.0,
-            cut: 0.35,
+            cut: crate::DEFAULT_CUT_THRESHOLD,
             threads: 4,
             control: None,
             start_frame: 0,

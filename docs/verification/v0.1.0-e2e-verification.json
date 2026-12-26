@@ -1,0 +1,373 @@
+{
+  "schema_version": 1,
+  "utc_timestamp": "2026-12-26T14:04:36Z",
+  "host": {
+    "os_pretty_name": "Ubuntu 26.04.1 LTS",
+    "kernel": "Linux 7.0.0-48-generic",
+    "cpu_model": "AMD Ryzen 5 4600H with Radeon Graphics",
+    "physical_cores": 6,
+    "logical_cpus": 12,
+    "mem_total_kib": 15244428,
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "cargo": "cargo 1.99.1 (5f94df478 2026-08-27)",
+    "ffmpeg": "ffmpeg version 8.0.1-3ubuntu2 Copyright (c) 2000-2025 the FFmpeg developers",
+    "has_libsvtav1": true,
+    "has_libaom_av1": true
+  },
+  "binaries": {
+    "cadvren": {
+      "size_bytes": 913280,
+      "sha256": "e7ccc5023dc3e6f7068654685d06af075ab59389c1471bd2069d8378b8b211a5"
+    },
+    "cadvren_studio": {
+      "size_bytes": 5414264,
+      "sha256": "0eeeff7d84a43d4121760f92ba42c07991fbe56e7733b2055470545fac383085"
+    }
+  },
+  "historical_m5_binary_hashes": {
+    "M5-calibration.jsonl": [
+      "d7797b02d5c8bc44fc479f9c809e0324b5f8a88ed10449a082c9493c02697059"
+    ],
+    "M5-quality-calibration.jsonl": [
+      "a80c146c1db1138c79f2df5b921031fb4af3ce38c25902838c4dfbf4a0ba2dbd",
+      "d11943ea243a0d8ea9255094710bc0a03646f75eaacc13e16442520f8a4e237f"
+    ],
+    "M5-full-compute30.jsonl": [
+      "d4e4ed08af33fadb73c029e2289e2b2ffe870e4b2342ac4f0ac10eb7db59b5d7"
+    ],
+    "M5-full-turbo-v2.jsonl": [
+      "a1f69140b50ed6697468ae5c89bd1810ca235b0b1347c9553dc1f95b37416607"
+    ]
+  },
+  "cli_surface": {
+    "version_exit_code": 0,
+    "version_stdout": "cadvren 0.1.0",
+    "help_exit_code": 0,
+    "help_flags": [
+      "--audio",
+      "--case",
+      "--cut-threshold",
+      "--frames",
+      "--full",
+      "--height",
+      "--log",
+      "--max-cpu",
+      "--near-lossless",
+      "--no-audio",
+      "--preset",
+      "--resume",
+      "--start-frame",
+      "--threads",
+      "--width"
+    ],
+    "help_flags_missing_from_readme": []
+  },
+  "upscale_1080p_grain_to_4k_mkv": {
+    "exit_code": 0,
+    "wall_seconds": 8.829,
+    "output_bytes": 8865924,
+    "video_codec": "av1",
+    "width": 3840,
+    "height": 2160,
+    "r_frame_rate": "30/1",
+    "nb_read_frames": 150,
+    "audio_codec": "aac",
+    "audio_packets": 236,
+    "format_duration_s": 5.021,
+    "duration_delta_ms": 21.0,
+    "ffmpeg_null_decode": {
+      "exit_code": 0,
+      "stderr": ""
+    }
+  },
+  "interpolate_hard_cuts_default_0_15": {
+    "exit_code": 0,
+    "wall_seconds": 3.165,
+    "output_bytes": 118119,
+    "video_codec": "av1",
+    "width": 1280,
+    "height": 720,
+    "r_frame_rate": "60/1",
+    "nb_read_frames": 240,
+    "audio_codec": "aac",
+    "audio_packets": 189,
+    "format_duration_s": 4.021,
+    "duration_delta_ms": 21.0,
+    "scene_cuts_detected": 2,
+    "cut_hold_checks": [
+      {
+        "source_transition": "39->40",
+        "mid_vs_pre_mad": 0.0,
+        "mid_vs_post_mad": 0.15448,
+        "exact_hold": true
+      },
+      {
+        "source_transition": "79->80",
+        "mid_vs_pre_mad": 0.0,
+        "mid_vs_post_mad": 0.266388,
+        "exact_hold": true
+      }
+    ],
+    "ffmpeg_null_decode": {
+      "exit_code": 0,
+      "stderr": ""
+    }
+  },
+  "enhance_demo": {
+    "mp4": {
+      "exit_code": 0,
+      "wall_seconds": 0.851,
+      "output_bytes": 191950,
+      "width": 640,
+      "height": 360,
+      "r_frame_rate": "48/1",
+      "nb_read_frames": 96,
+      "video_duration_s": 2.0,
+      "audio_duration_s": 2.0,
+      "format_duration_s": 2.0,
+      "duration_delta_ms": 0.0,
+      "ffmpeg_null_decode": {
+        "exit_code": 0,
+        "stderr": ""
+      }
+    },
+    "mkv": {
+      "exit_code": 0,
+      "wall_seconds": 0.839,
+      "output_bytes": 190840,
+      "width": 640,
+      "height": 360,
+      "r_frame_rate": "48/1",
+      "nb_read_frames": 96,
+      "video_duration_s": null,
+      "audio_duration_s": null,
+      "format_duration_s": 2.023,
+      "duration_delta_ms": 23.0,
+      "ffmpeg_null_decode": {
+        "exit_code": 0,
+        "stderr": ""
+      }
+    }
+  },
+  "cvr_roundtrip_1080p_grain": {
+    "lossless_bytes": 243745806,
+    "lossless_encode_wall_s": 3.118,
+    "lossless_decode_wall_s": 8.538,
+    "lossless_decode_last_stderr": "Decoded 150 lossless frames.",
+    "near_bytes": 238935226,
+    "near_encode_wall_s": 6.241,
+    "near_decode_wall_s": 8.446,
+    "near_decode_last_stderr": "Decoded 150 near-lossless frames.",
+    "orig_y4m_header": "YUV4MPEG2 W1920 H1080 F30:1 Ip A1:1 C420mpeg2 XYSCSS=420MPEG2",
+    "decoded_y4m_header": "YUV4MPEG2 W1920 H1080 F30:1 Ip A0:0 C420mpeg2",
+    "orig_payload_sha256": "3c9e75cbe186dc6d75972f44ec859ba7d2fda21c388a5fb785d942bb8501c930",
+    "decoded_payload_sha256": "3c9e75cbe186dc6d75972f44ec859ba7d2fda21c388a5fb785d942bb8501c930",
+    "lossless_payload_match": true,
+    "seek75_frames": 75,
+    "seek75_tail_sha256": "a1972a730b60dda226dd1598c75aa3330c552110b4f4c684a5649fb6fe4feb52",
+    "seek75_sha256": "a1972a730b60dda226dd1598c75aa3330c552110b4f4c684a5649fb6fe4feb52",
+    "seek75_match": true,
+    "audio_orig_sha256": "203b2c322c977433024b5db9d5e77bb7541d4c4d70c036ca2696cdbeb2ae9ced",
+    "audio_restored_sha256": "203b2c322c977433024b5db9d5e77bb7541d4c4d70c036ca2696cdbeb2ae9ced",
+    "audio_packet_match": true,
+    "restored_mkv_null_decode": {
+      "exit_code": 0,
+      "stderr": ""
+    },
+    "near_psnr_avg_db": 50.21429,
+    "near_psnr_min_db": 50.155803,
+    "near_ssim_all": 0.991738,
+    "near_reduction_percent": -1.97
+  },
+  "determinism_1_vs_4_threads": {
+    "sha256_threads_1": "3dfb2f2d982c277acf3e812d5c8958517066bee8133d790b1ec3fd539cfa1ccb",
+    "sha256_threads_4": "3dfb2f2d982c277acf3e812d5c8958517066bee8133d790b1ec3fd539cfa1ccb",
+    "identical": true
+  },
+  "weird_relative_filename": {
+    "exit_code": 0,
+    "output_bytes": 64580,
+    "ffmpeg_null_decode_exit": 0,
+    "ffmpeg_null_decode_stderr_lines": 8
+  },
+  "quality_8_frames": {
+    "examples/cadvren-demo.mp4": {
+      "cadvren": {
+        "psnr_db": 31.217006,
+        "ssim": 0.968758
+      },
+      "lanczos": {
+        "psnr_db": 29.121602,
+        "ssim": 0.922131
+      },
+      "bicubic": {
+        "psnr_db": 29.234549,
+        "ssim": 0.928118
+      }
+    },
+    "real_1080p_grain.mp4": {
+      "cadvren": {
+        "psnr_db": 36.688502,
+        "ssim": 0.935701
+      },
+      "lanczos": {
+        "psnr_db": 34.780529,
+        "ssim": 0.919478
+      },
+      "bicubic": {
+        "psnr_db": 34.921049,
+        "ssim": 0.92118
+      }
+    }
+  },
+  "projection_consistency_y": {
+    "frames": 5,
+    "source_luma_pixels": 10368000,
+    "max_sum_diff": 0,
+    "nonzero_cells": 0
+  },
+  "resource_pacing_1080p_grain_to_4k": {
+    "eco": {
+      "exit_code": 0,
+      "wall_seconds": 20.74,
+      "avg_combined_cpu_pct": 267.2,
+      "peak_combined_cpu_pct": 470.6,
+      "avg_engine_cpu_pct": 94.0,
+      "peak_engine_rss_mib": 33.1,
+      "peak_combined_rss_mib": 1134.9,
+      "unique_thread_ni_cls_comm": [
+        "0  TS cadvren",
+        "10   B cadvren",
+        "10  TS av:h264:df0",
+        "10  TS av:h264:df1",
+        "10  TS av:h264:df2",
+        "10  TS av:h264:df3",
+        "10  TS dec0:0:h264",
+        "10  TS dec0:0:rawvideo",
+        "10  TS dmx0:mov,mp4,m4",
+        "10  TS dmx0:yuv4mpegpi",
+        "10  TS dmx1:mov,mp4,m4",
+        "10  TS enc0:0:libsvtav",
+        "10  TS enc0:0:wrapped_",
+        "10  TS ffmpeg",
+        "10  TS mux0:matroska",
+        "10  TS mux0:yuv4mpegpi",
+        "10  TS vf#0:0"
+      ]
+    },
+    "balanced": {
+      "exit_code": 0,
+      "wall_seconds": 12.2,
+      "avg_combined_cpu_pct": 503.8,
+      "peak_combined_cpu_pct": 686.6,
+      "avg_engine_cpu_pct": 159.6,
+      "peak_engine_rss_mib": 33.1,
+      "peak_combined_rss_mib": 1386.4,
+      "unique_thread_ni_cls_comm": [
+        "0  TS cadvren",
+        "10   B cadvren",
+        "10  TS av:h264:df0",
+        "10  TS av:h264:df1",
+        "10  TS av:h264:df2",
+        "10  TS av:h264:df3",
+        "10  TS dec0:0:h264",
+        "10  TS dec0:0:rawvideo",
+        "10  TS dmx0:mov,mp4,m4",
+        "10  TS dmx0:yuv4mpegpi",
+        "10  TS dmx1:mov,mp4,m4",
+        "10  TS enc0:0:libsvtav",
+        "10  TS enc0:0:wrapped_",
+        "10  TS ffmpeg",
+        "10  TS mux0:matroska",
+        "10  TS mux0:yuv4mpegpi",
+        "10  TS vf#0:0"
+      ]
+    },
+    "turbo": {
+      "exit_code": 0,
+      "wall_seconds": 8.64,
+      "avg_combined_cpu_pct": 749.5,
+      "peak_combined_cpu_pct": 894.7,
+      "avg_engine_cpu_pct": 232.7,
+      "peak_engine_rss_mib": 33.1,
+      "peak_combined_rss_mib": 1445.5,
+      "unique_thread_ni_cls_comm": [
+        "0  TS cadvren",
+        "10   B cadvren",
+        "10  TS av:h264:df0",
+        "10  TS av:h264:df1",
+        "10  TS av:h264:df2",
+        "10  TS av:h264:df3",
+        "10  TS dec0:0:h264",
+        "10  TS dec0:0:rawvideo",
+        "10  TS dmx0:mov,mp4,m4",
+        "10  TS dmx0:yuv4mpegpi",
+        "10  TS dmx1:mov,mp4,m4",
+        "10  TS enc0:0:libsvtav",
+        "10  TS enc0:0:wrapped_",
+        "10  TS ffmpeg",
+        "10  TS mux0:matroska",
+        "10  TS mux0:yuv4mpegpi",
+        "10  TS vf#0:0"
+      ]
+    }
+  },
+  "security_and_resilience": {
+    "injection_rejections": {
+      "-i": {
+        "play_rc": 1,
+        "play_err": "cadvren: input is not a regular file",
+        "upscale_rc": 1,
+        "upscale_err": "cadvren: input is not a regular file"
+      },
+      "http://example.com/a.mp4": {
+        "play_rc": 1,
+        "play_err": "cadvren: input is not a regular file",
+        "upscale_rc": 1,
+        "upscale_err": "cadvren: input is not a regular file"
+      },
+      "concat:a|b": {
+        "play_rc": 1,
+        "play_err": "cadvren: input is not a regular file",
+        "upscale_rc": 1,
+        "upscale_err": "cadvren: input is not a regular file"
+      },
+      "/dev/null": {
+        "play_rc": 1,
+        "play_err": "cadvren: input is not a regular file",
+        "upscale_rc": 1,
+        "upscale_err": "cadvren: input is not a regular file"
+      }
+    },
+    "corrupt_cvr_truncated_50pct": {
+      "exit_code": 1,
+      "stderr": "cadvren: invalid container footer"
+    },
+    "corrupt_cvr_bit_flip": {
+      "exit_code": 1,
+      "stderr": "cadvren: invalid reconstructed sample"
+    },
+    "stderr_tail_corrupt_mp4": {
+      "exit_code": 1,
+      "stderr": "cadvren: FFmpeg exited with exit status: 183: [mov,mp4,m4a,3gp,3g2,mj2 @ 0x5900760ddf40] moov atom not found\n[in#0 @ 0x5900760ddc80] Error opening input: Invalid data found when processing input\nError opening input file <qa-tmp>/corrupt.mp4"
+    },
+    "sigint_cancellation": {
+      "children_before_count": 2,
+      "exit_code": 130,
+      "exit_latency_s": 0.095,
+      "lingering_children_at_plus_200ms": 0,
+      "partial_file_exists": false,
+      "stderr": "AV1 encoder: libsvtav1; preset: Eco; thread request: 2\ncadvren: job cancelled"
+    }
+  },
+  "studio_smoke_test": {
+    "display_present": true,
+    "alive_at_3s": true,
+    "idle_rss_mib": 121.7,
+    "stdout": "",
+    "stderr": "",
+    "terminate_exit_code": -15,
+    "interactive_ux_status": "MANUAL VERIFICATION REQUIRED"
+  },
+  "peak_temp_dir_mib": 1388.7
+}

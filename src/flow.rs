@@ -242,6 +242,7 @@ fn gaussian_tile(c: &Pyramid<'_>, index: usize) -> u64 {
             }
             row[x - x0] = ((sum + 128) >> 8) as u8;
         }
+        // SAFETY: each worker owns a disjoint tile row within the pyramid output buffer.
         unsafe {
             streamed |= c.out.row(y * c.w + x0, &row[..64.min(c.w - x0)]);
         }
@@ -493,7 +494,6 @@ fn warp_tile(c: &Warp<'_>, mut index: usize) -> u64 {
         let y0 = index / cols * 64;
         let tw = 64.min(w - x0);
         let th = 64.min(h - y0);
-        let mut streamed = false;
 
         // Fast path 1: unchanged luma tile (source tile + 4px halo identical) copies straight from keyframe A.
         if plane == 0 {
@@ -509,6 +509,7 @@ fn warp_tile(c: &Warp<'_>, mut index: usize) -> u64 {
                 })
             });
             if all_static {
+                let mut streamed = false;
                 for y in y0..y0 + th {
                     let start = offset + y * w + x0;
                     // SAFETY: disjoint tile output row within bounds.
@@ -565,6 +566,7 @@ fn warp_tile(c: &Warp<'_>, mut index: usize) -> u64 {
 
         // Fast path 2: zero-motion tile uses direct SIMD avg_u8 with zero coordinate math.
         if zero {
+            let mut streamed = false;
             let mut row = [0u8; 64];
             for y in y0..y0 + th {
                 let start = offset + y * w + x0;
@@ -636,6 +638,7 @@ fn warp_tile(c: &Warp<'_>, mut index: usize) -> u64 {
                 }
             }
             if a_in && b_in && occl_uniform {
+                let mut streamed = false;
                 let mut row = [0u8; 64];
                 for y in y0..y0 + th {
                     let ar0 = offset + (y as i32 + ady) as usize * w + (x0 as i32 + adx) as usize;
@@ -806,7 +809,6 @@ fn warp_tile(c: &Warp<'_>, mut index: usize) -> u64 {
                 }
             }
         }
-        let _ = streamed;
         return 0;
     }
     unreachable!()
@@ -874,7 +876,7 @@ mod tests {
         }
         let mut out = vec![0; a.len()];
         let mut flow = Flow::new(&v);
-        assert!(!flow.midpoint(&a, &b, &mut out, 0.35));
+        assert!(!flow.midpoint(&a, &b, &mut out, 0.15));
         let mut error = 0u64;
         let mut count = 0;
         for y in 48..80 {

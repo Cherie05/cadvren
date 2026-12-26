@@ -1,6 +1,61 @@
-//! Background child scheduling and sampled process-tree resources.
+//! Background child scheduling, graceful CLI signal flags, and sampled process-tree resources.
 use std::process::Command;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Instant;
+
+static INTERRUPT_SIGNAL: AtomicI32 = AtomicI32::new(0);
+
+/// Returns the received interruption signal (`2` for SIGINT/Ctrl-C, `15` for SIGTERM), or `0`.
+pub fn interrupted_signal() -> i32 {
+    INTERRUPT_SIGNAL.load(Ordering::Relaxed)
+}
+pub fn is_interrupted() -> bool {
+    interrupted_signal() != 0
+}
+/// Install async-signal-safe handlers for `SIGINT` and `SIGTERM` (or Windows console control events).
+pub fn install_signal_handlers() {
+    INTERRUPT_SIGNAL.store(0, Ordering::Relaxed);
+    #[cfg(unix)]
+    {
+        extern "C" fn handle_signal(sig: libc::c_int) {
+            INTERRUPT_SIGNAL.store(sig, Ordering::Relaxed);
+        }
+        // SAFETY: `handle_signal` only performs a wait-free atomic store (async-signal-safe).
+        // `sigaction` receives a properly initialized struct with `sa_mask` cleared.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = handle_signal as *const () as usize;
+            libc::sigemptyset(&mut action.sa_mask);
+            action.sa_flags = 0;
+            libc::sigaction(libc::SIGINT, &action, std::ptr::null_mut());
+            libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut());
+        }
+    }
+    #[cfg(windows)]
+    {
+        unsafe extern "system" fn handle_ctrl(ctrl_type: u32) -> i32 {
+            // CTRL_C_EVENT (0), CTRL_BREAK_EVENT (1), CTRL_CLOSE_EVENT (2).
+            if matches!(ctrl_type, 0..=2) {
+                INTERRUPT_SIGNAL.store(2, Ordering::Relaxed);
+                return 1;
+            }
+            0
+        }
+        // SAFETY: kernel32.dll exports SetConsoleCtrlHandler with this standard Win32 signature,
+        // and `handle_ctrl` only executes an atomic store.
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn SetConsoleCtrlHandler(
+                handler: Option<unsafe extern "system" fn(u32) -> i32>,
+                add: i32,
+            ) -> i32;
+        }
+        // SAFETY: registering a valid static callback with `add = 1`.
+        unsafe {
+            SetConsoleCtrlHandler(Some(handle_ctrl), 1);
+        }
+    }
+}
 
 /// Lower only a child or worker, never the foreground Studio thread.
 pub fn background_command(command: &mut Command) {
@@ -172,6 +227,7 @@ pub fn background_worker() {
         }
         #[cfg(target_os = "macos")]
         {
+            // SAFETY: libSystem exports pthread_set_qos_class_self_np with this exact C signature.
             unsafe extern "C" {
                 fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32;
             }
@@ -179,6 +235,7 @@ pub fn background_worker() {
         }
     }
     #[cfg(windows)]
+    // SAFETY: calls Win32 thread-priority and EcoQoS APIs with a valid stack-allocated struct.
     unsafe {
         #[repr(C)]
         struct ThreadPowerThrottlingState {
@@ -189,6 +246,7 @@ pub fn background_worker() {
         const THREAD_POWER_THROTTLING: u32 = 3;
         const THREAD_POWER_THROTTLING_CURRENT_VERSION: u32 = 1;
         const THREAD_POWER_THROTTLING_EXECUTION_SPEED: u32 = 1;
+        // SAFETY: kernel32.dll exports these functions with the standard Win32 ABI signatures.
         #[link(name = "kernel32")]
         unsafe extern "system" {
             fn GetCurrentThread() -> *mut std::ffi::c_void;

@@ -4,7 +4,11 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("cadvren: {e}");
-            ExitCode::FAILURE
+            match cadvren::system::interrupted_signal() {
+                2 => ExitCode::from(130),
+                15 => ExitCode::from(143),
+                _ => ExitCode::FAILURE,
+            }
         }
     }
 }

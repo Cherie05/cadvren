@@ -1,5 +1,6 @@
 # Build artifacts
 /target/
+/dist/
 
 # Generated media and benchmark outputs
 *.y4m

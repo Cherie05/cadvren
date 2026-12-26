@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "name": "cadvren",
+  "version": "0.1.0",
+  "utc_build_timestamp": "2026-12-26T14:03:48Z",
+  "host": {
+    "os_pretty_name": "Ubuntu 26.04.1 LTS",
+    "kernel": "Linux 7.0.0-48-generic",
+    "cpu_model": "AMD Ryzen 5 4600H with Radeon Graphics",
+    "physical_cores": 6,
+    "logical_cpus": 12,
+    "mem_total_kib": 15244428,
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "cargo": "cargo 1.99.1 (5f94df478 2026-08-27)",
+    "ffmpeg": "ffmpeg version 8.0.1-3ubuntu2 Copyright (c) 2000-2025 the FFmpeg developers",
+    "has_libsvtav1": true,
+    "has_libaom_av1": true
+  },
+  "artifacts": [
+    {
+      "path": "target/release/cadvren",
+      "size_bytes": 913280,
+      "sha256": "e7ccc5023dc3e6f7068654685d06af075ab59389c1471bd2069d8378b8b211a5"
+    },
+    {
+      "path": "target/release/cadvren-studio",
+      "size_bytes": 5414264,
+      "sha256": "0eeeff7d84a43d4121760f92ba42c07991fbe56e7733b2055470545fac383085"
+    }
+  ],
+  "key_files": [
+    {
+      "path": "Cargo.lock",
+      "size_bytes": 75968,
+      "sha256": "a1d84a43f426b9d1a0b6ea2a90b783c9ca65ad970855561a64af46ea779b4395"
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.md",
+      "size_bytes": 1375290,
+      "sha256": "8f773da9f1bc7831d449e51af55b1f3a19ddcc987993498d48b8cb36e8c1c3a7"
+    },
+    {
+      "path": "LICENSE-MIT",
+      "size_bytes": 1077,
+      "sha256": "cc24d34a3dae4c7dcfe83781b1a4f4ae5f4585aa5c56aa2c12d73b13e963ea0d"
+    },
+    {
+      "path": "LICENSE-APACHE",
+      "size_bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "DISCLAIMER.md",
+      "size_bytes": 4597,
+      "sha256": "2096ed30e5c54c273e9a5e0e62c28666b4f484297a82bb2008bee7f339a3770f"
+    },
+    {
+      "path": "assets/images/pipeline-architecture.png",
+      "size_bytes": 140921,
+      "sha256": "2049741da1d428c41cfc5176548560d3852343860c253e2d2217107cdd06e120"
+    },
+    {
+      "path": "assets/images/benchmark-summary.png",
+      "size_bytes": 126737,
+      "sha256": "402ba3fe87a83a48e13488805c6f4752790d276cd7820bd0474e68a04c098a51"
+    },
+    {
+      "path": "assets/images/upscale-comparison.png",
+      "size_bytes": 143002,
+      "sha256": "e9b4f8af0eb75a6b071b2bbf06882197c126786b489fbc5254f9ced3a365f5f4"
+    }
+  ],
+  "license_audit": {
+    "scope": "resolved Linux x86_64 GUI graph; unused optional/foreign-platform packages in Cargo.lock are not evidence of linkage",
+    "resolved_package_count": 195,
+    "linked_package_count": 160,
+    "missing_notices": 0,
+    "unknown_license_expressions": 0,
+    "copyleft_or_nonfree_crates": 0,
+    "git_dependencies_in_cargo_lock": 0,
+    "cargo_lock_unchanged_since_audit": true,
+    "inventory_file": "docs/verification/M5-license-inventory.json",
+    "notice_sources_file": "docs/verification/M5-notice-sources.json"
+  },
+  "historical_m5_binary_hashes": {
+    "M5-calibration.jsonl": [
+      "d7797b02d5c8bc44fc479f9c809e0324b5f8a88ed10449a082c9493c02697059"
+    ],
+    "M5-quality-calibration.jsonl": [
+      "a80c146c1db1138c79f2df5b921031fb4af3ce38c25902838c4dfbf4a0ba2dbd",
+      "d11943ea243a0d8ea9255094710bc0a03646f75eaacc13e16442520f8a4e237f"
+    ],
+    "M5-full-compute30.jsonl": [
+      "d4e4ed08af33fadb73c029e2289e2b2ffe870e4b2342ac4f0ac10eb7db59b5d7"
+    ],
+    "M5-full-turbo-v2.jsonl": [
+      "a1f69140b50ed6697468ae5c89bd1810ca235b0b1347c9553dc1f95b37416607"
+    ]
+  },
+  "unverified_targets": [
+    "windows-x86_64",
+    "macos-aarch64",
+    "macos-x86_64"
+  ],
+  "provenance_note": "Built and verified locally on Linux x86_64 without CI attestations; verify archive integrity via dist/SHA256SUMS.txt or GitHub release asset digests."
+}
